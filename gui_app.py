@@ -422,6 +422,43 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             except Exception as e:
                 return {"error": f"Error leyendo guion.json: {e}"}
 
+        if "escenas" not in guion or not isinstance(guion["escenas"], list):
+            guion["escenas"] = []
+
+        # Auto-descubrir archivos de video en la carpeta o subcarpeta 'escenas' que no estén en el guion
+        nombres_en_guion = {e.get("video") for e in guion["escenas"] if isinstance(e, dict) and "video" in e}
+        archivos_disco = []
+        for d in [carpeta / "escenas", carpeta]:
+            if d.exists() and d.is_dir():
+                for f in d.glob("*.mp4"):
+                    # Omitir videos renderizados finales o compilados
+                    if f.name.startswith("final_") or f.name.startswith("compilacion_") or "salida" in f.name.lower():
+                        continue
+                    if f.name not in nombres_en_guion and f.name not in [x.name for x in archivos_disco]:
+                        archivos_disco.append(f)
+
+        if archivos_disco:
+            def _clave_orden_natural(p):
+                return [int(c) if c.isdigit() else c.lower() for c in re.split(r"(\d+)", p.name)]
+            archivos_disco.sort(key=_clave_orden_natural)
+
+            for f_extra in archivos_disco:
+                m_num = re.search(r"(\d+)", f_extra.name)
+                num_txt = m_num.group(1) if m_num else str(len(guion["escenas"]) + 1)
+                guion["escenas"].append({
+                    "video": f_extra.name,
+                    "texto_pantalla": f"ESCENA {num_txt}",
+                    "texto_voz": f"Texto de voz para escena {num_txt}...",
+                    "activa": True
+                })
+                nombres_en_guion.add(f_extra.name)
+
+            try:
+                with open(ruta_guion, "w", encoding="utf-8") as f:
+                    json.dump(guion, f, indent=2, ensure_ascii=False)
+            except Exception:
+                pass
+
         # Chequear presencia de archivos de video
         archivos_existentes = {}
         duraciones_video = {}

@@ -260,9 +260,9 @@ function renderizarProyecto() {
     card.dataset.index = idx;
 
     const existeVideo = datosProyecto.archivos_existentes && datosProyecto.archivos_existentes[escena.video];
-    const audioExistente = datosProyecto.archivos_audio_existentes ? datosProyecto.archivos_audio_existentes[idx] : null;
+    const audioExistente = datosProyecto.archivos_audio_existentes ? (datosProyecto.archivos_audio_existentes[idx] || datosProyecto.archivos_audio_existentes[String(idx)]) : null;
     const durV = datosProyecto.duraciones_video ? (datosProyecto.duraciones_video[escena.video] || 10) : 10;
-    const durA = datosProyecto.duraciones_audio ? (datosProyecto.duraciones_audio[idx] || 0) : 0;
+    const durA = datosProyecto.duraciones_audio ? (datosProyecto.duraciones_audio[idx] || datosProyecto.duraciones_audio[String(idx)] || 0) : 0;
     
     card.innerHTML = `
       <div class="scene-card-header">
@@ -397,6 +397,7 @@ function renderizarProyecto() {
 
   actualizarVistaFormato();
   seleccionarEscena(escenaSeleccionadaIdx);
+  actualizarLineaTiempo();
 }
 
 function actualizarVistaFormato() {
@@ -611,6 +612,13 @@ async function reproducirPasoSecuencia(idxSecuencia) {
   document.querySelectorAll(".scene-card").forEach((c, i) => {
     c.classList.toggle("active", i === idxOriginal);
   });
+  document.querySelectorAll(".clip-video, .clip-audio, .clip-text").forEach(c => {
+    if (parseInt(c.dataset.sceneIndex) === idxOriginal) {
+      c.classList.add("active-timeline-clip");
+    } else {
+      c.classList.remove("active-timeline-clip");
+    }
+  });
 
   const escena = datosProyecto.guion.escenas[idxOriginal];
   if (!escena) return;
@@ -635,7 +643,7 @@ async function reproducirPasoSecuencia(idxSecuencia) {
   }
 
   // Audio / Narración sincronizada si existe
-  const audioNombre = datosProyecto.archivos_audio_existentes ? datosProyecto.archivos_audio_existentes[idxOriginal] : null;
+  const audioNombre = datosProyecto.archivos_audio_existentes ? (datosProyecto.archivos_audio_existentes[idxOriginal] || datosProyecto.archivos_audio_existentes[String(idxOriginal)]) : null;
   const reproducirAudio = audioNombre && (!checkSinVoz || !checkSinVoz.checked);
 
   if (audioPreview) {
@@ -679,6 +687,14 @@ function seleccionarEscena(idx, forzarPlay = false) {
   escenaSeleccionadaIdx = idx;
   document.querySelectorAll(".scene-card").forEach((c, i) => {
     c.classList.toggle("active", i === idx);
+  });
+
+  document.querySelectorAll(".clip-video, .clip-audio, .clip-text").forEach(c => {
+    if (parseInt(c.dataset.sceneIndex) === idx) {
+      c.classList.add("active-timeline-clip");
+    } else {
+      c.classList.remove("active-timeline-clip");
+    }
   });
 
   if (!datosProyecto || !datosProyecto.guion || !datosProyecto.guion.escenas[idx]) return;
@@ -753,10 +769,13 @@ function actualizarLineaTiempo() {
     escenasActivasCount++;
 
     const durV = datosProyecto.duraciones_video ? (datosProyecto.duraciones_video[escena.video] || 10) : 10;
-    // Estimación de duración de voz: aprox 14 caracteres por segundo en español hablado
+    
+    // Obtener audio real si existe o estimar duración por texto
+    const audioExistente = datosProyecto.archivos_audio_existentes ? (datosProyecto.archivos_audio_existentes[idx] || datosProyecto.archivos_audio_existentes[String(idx)]) : null;
+    const durA_real = datosProyecto.duraciones_audio ? (datosProyecto.duraciones_audio[idx] || datosProyecto.duraciones_audio[String(idx)] || 0) : 0;
+
     const longitudTexto = (escena.texto_voz || "").trim().length;
     const durA_estimada = longitudTexto > 0 ? Math.max(1.5, longitudTexto / 13) : 0;
-    const durA_real = datosProyecto.duraciones_audio ? (datosProyecto.duraciones_audio[idx] || 0) : 0;
     const durA = durA_real > 0 ? durA_real : durA_estimada;
 
     const esAlertaAudio = durA > durV;
@@ -773,40 +792,54 @@ function actualizarLineaTiempo() {
       pistaVideo.appendChild(badgeT);
     }
 
+    const estaActiva = (idx === escenaSeleccionadaIdx);
+    const existeVideo = datosProyecto.archivos_existentes && datosProyecto.archivos_existentes[escena.video];
+
     // 1. Clip Video
     const clipV = document.createElement("div");
-    clipV.className = "timeline-clip clip-video";
+    clipV.className = `timeline-clip clip-video ${estaActiva ? 'active-timeline-clip' : ''}`;
+    clipV.dataset.sceneIndex = idx;
     const volVid = parseFloat(selectVolumenVideo.value);
-    const estadoAudioVideo = volVid === 0 ? "🔇 Silenciado" : `🔊 ${Math.round(volVid * 100)}%`;
-    clipV.innerHTML = `<span>Escena ${idx + 1} (${escena.video}) [${estadoAudioVideo}]</span><span class="clip-badge">${durV.toFixed(1)}s</span>`;
+    const estadoAudioVideo = volVid === 0 ? "🔇 Mute" : `🔊 ${Math.round(volVid * 100)}%`;
+    clipV.innerHTML = `<span>🎬 Escena ${idx + 1} (${escena.video}) [${estadoAudioVideo}]</span><span class="clip-badge">${durV.toFixed(1)}s</span>`;
+    clipV.title = existeVideo ? `Video listo: ${escena.video} (~${durV.toFixed(1)}s)` : `⚠️ Falta archivo de video: ${escena.video}`;
+    if (!existeVideo) {
+      clipV.style.border = "1px dashed rgba(239, 68, 68, 0.7)";
+      clipV.style.opacity = "0.75";
+    }
     clipV.addEventListener("click", () => seleccionarEscena(idx));
     pistaVideo.appendChild(clipV);
 
     // 2. Clip Audio
     const clipA = document.createElement("div");
+    clipA.dataset.sceneIndex = idx;
     const volVoz = parseFloat(selectVolumenVoz.value);
     const narracionDesactivada = (checkSinVoz && checkSinVoz.checked) || (volVoz === 0);
 
     if (narracionDesactivada) {
-      clipA.className = "timeline-clip clip-audio";
+      clipA.className = `timeline-clip clip-audio ${estaActiva ? 'active-timeline-clip' : ''}`;
       clipA.style.opacity = "0.4";
       clipA.style.background = "#4b5563";
-      clipA.innerHTML = `<span>Escena ${idx + 1}: 🔇 Narración desactivada</span><span class="clip-badge">0s</span>`;
+      clipA.innerHTML = `<span>🎙️ Escena ${idx + 1}: 🔇 Narración desactivada</span><span class="clip-badge">0s</span>`;
+      clipA.title = "Narración silenciada o desactivada";
     } else {
-      clipA.className = `timeline-clip clip-audio ${esAlertaAudio ? 'warning' : ''}`;
+      clipA.className = `timeline-clip clip-audio ${estaActiva ? 'active-timeline-clip' : ''} ${esAlertaAudio ? 'warning' : ''}`;
       const txtAlerta = esAlertaAudio ? `⚠️ +${(durA - durV).toFixed(1)}s` : '';
-      const etiquetaAudio = datosProyecto.archivos_audio_existentes && datosProyecto.archivos_audio_existentes[idx - 1] ? 'Propio' : 'TTS';
-      clipA.innerHTML = `<span>Voz #${idx + 1} (${etiquetaAudio} ${Math.round(volVoz * 100)}%) ${txtAlerta}</span><span class="clip-badge">${durA.toFixed(1)}s</span>`;
+      const etiquetaAudio = audioExistente ? 'Propio' : (longitudTexto > 0 ? 'TTS' : 'Sin audio');
+      clipA.innerHTML = `<span>🎙️ Voz #${idx + 1} (${etiquetaAudio} ${Math.round(volVoz * 100)}%) ${txtAlerta}</span><span class="clip-badge">${durA.toFixed(1)}s</span>`;
+      clipA.title = audioExistente ? `Audio incorporado: ${audioExistente} (${durA.toFixed(1)}s)` : (longitudTexto > 0 ? `Se generará por TTS (${durA.toFixed(1)}s)` : "Sin texto de narración");
     }
     clipA.addEventListener("click", () => seleccionarEscena(idx));
     pistaAudio.appendChild(clipA);
 
     // 3. Clip Texto
     const clipT = document.createElement("div");
-    clipT.className = "timeline-clip clip-text";
+    clipT.dataset.sceneIndex = idx;
+    clipT.className = `timeline-clip clip-text ${estaActiva ? 'active-timeline-clip' : ''}`;
     const textoMostrar = checkSinTexto.checked ? "(desactivado)" : (escena.texto_pantalla || "(sin texto)");
     const badgeFormato = selectFormato ? selectFormato.value.replace("-fhd", "") : "9:16";
-    clipT.innerHTML = `<span>"${textoMostrar}"</span><span class="clip-badge">${badgeFormato}</span>`;
+    clipT.innerHTML = `<span>📝 "${textoMostrar}"</span><span class="clip-badge">${badgeFormato}</span>`;
+    clipT.title = checkSinTexto.checked ? "Texto desactivado para este render" : (escena.texto_pantalla || "Sin texto");
     clipT.addEventListener("click", () => seleccionarEscena(idx));
     pistaTexto.appendChild(clipT);
   });
@@ -1007,6 +1040,12 @@ async function agregarNuevaEscena() {
   if (contenedorEscenas) {
     setTimeout(() => {
       contenedorEscenas.scrollTop = contenedorEscenas.scrollHeight;
+    }, 100);
+  }
+  const timelineBody = document.querySelector(".timeline-body");
+  if (timelineBody) {
+    setTimeout(() => {
+      timelineBody.scrollLeft = timelineBody.scrollWidth;
     }, 100);
   }
 }

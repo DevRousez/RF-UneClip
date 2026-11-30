@@ -753,37 +753,66 @@ textarea.form-control {
 
 .timeline-body {
   flex: 1;
-  padding: 12px 18px;
+  padding: 10px 16px;
   display: flex;
   flex-direction: column;
   gap: 8px;
   overflow-x: auto;
+  overflow-y: hidden;
   position: relative;
+  scrollbar-width: thin;
+  scrollbar-color: #4b5563 rgba(0, 0, 0, 0.25);
+}
+
+.timeline-body::-webkit-scrollbar {
+  height: 8px;
+}
+
+.timeline-body::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.25);
+  border-radius: 4px;
+}
+
+.timeline-body::-webkit-scrollbar-thumb {
+  background: #4b5563;
+  border-radius: 4px;
+}
+
+.timeline-body::-webkit-scrollbar-thumb:hover {
+  background: #6366f1;
 }
 
 .track-row {
   display: flex;
   align-items: center;
-  height: 42px;
+  height: 44px;
   background: var(--bg-tertiary);
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-color);
   position: relative;
+  width: max-content;
+  min-width: 100%;
 }
 
 .track-label {
-  width: 110px;
+  width: 125px;
+  min-width: 125px;
   font-size: 11px;
   font-weight: 700;
-  padding: 0 10px;
+  padding: 0 12px;
   text-transform: uppercase;
   color: var(--text-muted);
   border-right: 1px solid var(--border-color);
   display: flex;
   align-items: center;
   gap: 6px;
-  background: var(--bg-card);
+  background: var(--bg-tertiary);
   height: 100%;
+  position: sticky;
+  left: 0;
+  z-index: 5;
+  box-shadow: 2px 0 6px rgba(0, 0, 0, 0.35);
+  flex-shrink: 0;
 }
 
 .track-content {
@@ -792,17 +821,18 @@ textarea.form-control {
   height: 100%;
   position: relative;
   align-items: center;
-  padding: 0 4px;
-  gap: 6px;
+  padding: 0 10px;
+  gap: 8px;
+  min-width: max-content;
 }
 
 .timeline-clip {
   height: 32px;
-  border-radius: 4px;
+  border-radius: 5px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 10px;
+  padding: 0 12px;
   font-size: 11px;
   font-weight: 600;
   color: white;
@@ -810,13 +840,20 @@ textarea.form-control {
   box-shadow: 0 2px 5px rgba(0,0,0,0.3);
   position: relative;
   overflow: hidden;
-  transition: transform 0.1s, filter 0.2s;
-  flex: 1;
-  min-width: 80px;
+  transition: transform 0.1s, filter 0.2s, outline 0.15s;
+  min-width: 185px;
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .timeline-clip:hover {
   filter: brightness(1.15);
+}
+
+.timeline-clip.active-timeline-clip {
+  outline: 2px solid #ffffff;
+  box-shadow: 0 0 12px rgba(99, 102, 241, 0.7);
+  transform: translateY(-1px);
 }
 
 .timeline-transition-badge {
@@ -824,7 +861,7 @@ textarea.form-control {
   align-items: center;
   justify-content: center;
   gap: 3px;
-  padding: 2px 7px;
+  padding: 3px 8px;
   background: rgba(168, 85, 247, 0.22);
   border: 1px dashed #a855f7;
   color: #d8b4fe;
@@ -833,6 +870,7 @@ textarea.form-control {
   border-radius: 4px;
   white-space: nowrap;
   user-select: none;
+  flex-shrink: 0;
 }
 
 .clip-video {
