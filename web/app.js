@@ -39,9 +39,16 @@ const btnPlayPauseVideo = document.getElementById("btnPlayPauseVideo");
 const iconoPlayPause = document.getElementById("iconoPlayPause");
 const textoPlayPause = document.getElementById("textoPlayPause");
 const btnReiniciarVideo = document.getElementById("btnReiniciarVideo");
+const btnReproducirTodo = document.getElementById("btnReproducirTodo");
+const textoReproducirTodo = document.getElementById("textoReproducirTodo");
+const audioPreview = document.getElementById("audioPreview");
 const btnMuteVideo = document.getElementById("btnMuteVideo");
 const playerTimeDisplay = document.getElementById("playerTimeDisplay");
 const overlayPlayButton = document.getElementById("overlayPlayButton");
+
+let modoSecuenciaCompleta = false;
+let indiceSecuenciaActual = 0;
+let listaEscenasSecuencia = [];
 const inputArchivoEscena = document.getElementById("inputArchivoEscena");
 const inputArchivoAudio = document.getElementById("inputArchivoAudio");
 const pistaVideo = document.getElementById("pistaVideo");
@@ -166,6 +173,7 @@ function actualizarSelectorProyectos(proyectos) {
 
 async function cargarProyecto(canal, proyecto) {
   if (!canal || !proyecto) return;
+  detenerReproduccionSecuencia(false);
   try {
     const res = await fetch(`/api/proyecto?canal=${encodeURIComponent(canal)}&proyecto=${encodeURIComponent(proyecto)}`);
     const data = await res.json();
@@ -181,6 +189,7 @@ async function cargarProyecto(canal, proyecto) {
 }
 
 function limpiarVista() {
+  detenerReproduccionSecuencia(false);
   contenedorEscenas.innerHTML = "<p style='color: var(--text-dim); padding: 20px;'>Crea un proyecto o selecciona uno para comenzar.</p>";
   pistaVideo.innerHTML = "";
   pistaAudio.innerHTML = "";
@@ -227,6 +236,19 @@ function renderizarProyecto() {
         inputDuracionTransicion.style.display = "inline-block";
       }
     }
+  }
+
+  // Por defecto 'Sin texto en pantalla' marcado para no sobrecargar de texto el video
+  if (checkSinTexto) {
+    if (guion.sin_texto !== undefined) {
+      checkSinTexto.checked = Boolean(guion.sin_texto);
+    } else {
+      checkSinTexto.checked = true;
+    }
+  }
+
+  if (checkSinVoz && guion.sin_voz !== undefined) {
+    checkSinVoz.checked = Boolean(guion.sin_voz);
   }
 
   // 1. Renderizar lista de escenas
@@ -419,6 +441,21 @@ function formatearTiempo(segundos) {
   return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
 }
 
+function actualizarIndicadorTiempo() {
+  if (!playerTimeDisplay) return;
+  if (!videoPreview || !videoPreview.duration || isNaN(videoPreview.duration)) {
+    playerTimeDisplay.textContent = "00:00 / 00:00";
+    return;
+  }
+  const tiempoActual = formatearTiempo(videoPreview.currentTime);
+  const duracionTotal = formatearTiempo(videoPreview.duration);
+  if (modoSecuenciaCompleta && listaEscenasSecuencia.length > 0) {
+    playerTimeDisplay.textContent = `[${indiceSecuenciaActual + 1}/${listaEscenasSecuencia.length}] ${tiempoActual} / ${duracionTotal}`;
+  } else {
+    playerTimeDisplay.textContent = `${tiempoActual} / ${duracionTotal}`;
+  }
+}
+
 function actualizarBotonPlayPause(reproduciendo) {
   if (iconoPlayPause) iconoPlayPause.textContent = reproduciendo ? "⏸" : "▶";
   if (textoPlayPause) textoPlayPause.textContent = reproduciendo ? "Pausar" : "Reproducir";
@@ -429,6 +466,34 @@ function actualizarBotonPlayPause(reproduciendo) {
 }
 
 async function alternarReproduccion() {
+  if (modoSecuenciaCompleta) {
+    if (!videoPreview) return;
+    if (videoPreview.paused) {
+      try {
+        await videoPreview.play();
+        if (audioPreview && audioPreview.src) {
+          audioPreview.play().catch(e => console.warn("Audio diferido:", e));
+        }
+        actualizarBotonPlayPause(true);
+      } catch (e) {
+        console.warn("Reproducción con sonido bloqueada, silenciando:", e);
+        videoPreview.muted = true;
+        if (btnMuteVideo) btnMuteVideo.textContent = "🔇";
+        try {
+          await videoPreview.play();
+          actualizarBotonPlayPause(true);
+        } catch (err2) {
+          actualizarBotonPlayPause(false);
+        }
+      }
+    } else {
+      videoPreview.pause();
+      if (audioPreview) audioPreview.pause();
+      actualizarBotonPlayPause(false);
+    }
+    return;
+  }
+
   if (!datosProyecto || !datosProyecto.guion) return;
   const escenas = datosProyecto.guion.escenas || [];
   const escena = escenas[escenaSeleccionadaIdx];
@@ -467,7 +532,150 @@ async function alternarReproduccion() {
   }
 }
 
+// -----------------------------------------------------------------------------
+// VISTA PREVIA COMPLETA DE SECUENCIA (Sin unir previamente)
+// -----------------------------------------------------------------------------
+
+function alternarReproduccionSecuencia() {
+  if (modoSecuenciaCompleta) {
+    detenerReproduccionSecuencia(false);
+  } else {
+    iniciarReproduccionSecuencia();
+  }
+}
+
+function iniciarReproduccionSecuencia() {
+  if (!datosProyecto || !datosProyecto.guion) {
+    mostrarNotificacion("Carga o crea un proyecto primero.", "info");
+    return;
+  }
+
+  const escenas = datosProyecto.guion.escenas || [];
+  listaEscenasSecuencia = [];
+  escenas.forEach((escena, idx) => {
+    const activa = escena.activa !== false;
+    const existeVideo = datosProyecto.archivos_existentes && datosProyecto.archivos_existentes[escena.video];
+    if (activa && existeVideo) {
+      listaEscenasSecuencia.push(idx);
+    }
+  });
+
+  if (listaEscenasSecuencia.length === 0) {
+    mostrarNotificacion("No hay escenas activas con video MP4 para previsualizar la secuencia completa.", "info");
+    return;
+  }
+
+  modoSecuenciaCompleta = true;
+  if (btnReproducirTodo) {
+    btnReproducirTodo.classList.add("active-sequence");
+    if (textoReproducirTodo) textoReproducirTodo.textContent = "Detener Vista Previa";
+  }
+
+  mostrarNotificacion(`🎬 Iniciando vista previa completa (${listaEscenasSecuencia.length} escenas)...`, "info");
+  reproducirPasoSecuencia(0);
+}
+
+function detenerReproduccionSecuencia(finalizado = false) {
+  if (!modoSecuenciaCompleta) return;
+  modoSecuenciaCompleta = false;
+  if (btnReproducirTodo) {
+    btnReproducirTodo.classList.remove("active-sequence");
+    if (textoReproducirTodo) textoReproducirTodo.textContent = "Ver Todo Completo";
+  }
+  if (audioPreview) {
+    audioPreview.pause();
+    audioPreview.removeAttribute("src");
+  }
+  if (videoPreview) {
+    videoPreview.loop = false;
+  }
+  if (finalizado) {
+    mostrarNotificacion("✓ Fin de la vista previa de secuencia completa.", "exito");
+    actualizarBotonPlayPause(false);
+    actualizarIndicadorTiempo();
+  }
+}
+
+async function reproducirPasoSecuencia(idxSecuencia) {
+  if (!modoSecuenciaCompleta) return;
+
+  if (idxSecuencia >= listaEscenasSecuencia.length) {
+    detenerReproduccionSecuencia(true);
+    return;
+  }
+
+  indiceSecuenciaActual = idxSecuencia;
+  const idxOriginal = listaEscenasSecuencia[idxSecuencia];
+  escenaSeleccionadaIdx = idxOriginal;
+
+  document.querySelectorAll(".scene-card").forEach((c, i) => {
+    c.classList.toggle("active", i === idxOriginal);
+  });
+
+  const escena = datosProyecto.guion.escenas[idxOriginal];
+  if (!escena) return;
+
+  if (screenOverlayText) {
+    screenOverlayText.textContent = checkSinTexto.checked ? "" : (escena.texto_pantalla || "");
+  }
+
+  const videoUrl = `/media/${encodeURIComponent(canalActual)}/${encodeURIComponent(proyectoActual)}/${encodeURIComponent(escena.video)}`;
+
+  if (videoPreview) {
+    videoPreview.loop = false;
+    if (videoPreview.getAttribute("data-src") !== videoUrl) {
+      videoPreview.setAttribute("data-src", videoUrl);
+      videoPreview.src = videoUrl;
+      videoPreview.load();
+    } else {
+      videoPreview.currentTime = 0;
+    }
+    videoPreview.style.display = "block";
+    if (screenPlaceholder) screenPlaceholder.style.display = "none";
+  }
+
+  // Audio / Narración sincronizada si existe
+  const audioNombre = datosProyecto.archivos_audio_existentes ? datosProyecto.archivos_audio_existentes[idxOriginal] : null;
+  const reproducirAudio = audioNombre && (!checkSinVoz || !checkSinVoz.checked);
+
+  if (audioPreview) {
+    if (reproducirAudio) {
+      const audioUrl = `/media/${encodeURIComponent(canalActual)}/${encodeURIComponent(proyectoActual)}/${encodeURIComponent(audioNombre)}`;
+      audioPreview.src = audioUrl;
+      audioPreview.currentTime = 0;
+    } else {
+      audioPreview.pause();
+      audioPreview.removeAttribute("src");
+    }
+  }
+
+  try {
+    if (videoPreview) {
+      await videoPreview.play();
+    }
+    if (audioPreview && reproducirAudio) {
+      audioPreview.play().catch(e => console.warn("Audio diferido:", e));
+    }
+    actualizarBotonPlayPause(true);
+  } catch (err) {
+    console.warn("Reproducción con sonido bloqueada, silenciando para continuar secuencia:", err);
+    if (videoPreview) {
+      videoPreview.muted = true;
+      if (btnMuteVideo) btnMuteVideo.textContent = "🔇";
+      try {
+        await videoPreview.play();
+        actualizarBotonPlayPause(true);
+      } catch (err2) {
+        console.error("No se pudo reproducir escena en secuencia:", err2);
+      }
+    }
+  }
+
+  actualizarIndicadorTiempo();
+}
+
 function seleccionarEscena(idx, forzarPlay = false) {
+  detenerReproduccionSecuencia(false);
   escenaSeleccionadaIdx = idx;
   document.querySelectorAll(".scene-card").forEach((c, i) => {
     c.classList.toggle("active", i === idx);
@@ -744,6 +952,12 @@ async function guardarGuion(silencioso = false) {
     datosProyecto.guion.transicion = selectTransicion.value;
   }
   datosProyecto.guion.duracion_transicion = obtenerDuracionTransicion();
+  if (checkSinTexto) {
+    datosProyecto.guion.sin_texto = checkSinTexto.checked;
+  }
+  if (checkSinVoz) {
+    datosProyecto.guion.sin_voz = checkSinVoz.checked;
+  }
 
   try {
     const res = await fetch("/api/proyecto/guardar", {
@@ -829,10 +1043,15 @@ if (checkSinVoz) {
   });
 }
 
-checkSinTexto.addEventListener("change", () => {
-  screenOverlayText.textContent = checkSinTexto.checked ? "" : (datosProyecto.guion.escenas[escenaSeleccionadaIdx]?.texto_pantalla || "");
-  actualizarLineaTiempo();
-});
+if (checkSinTexto) {
+  checkSinTexto.addEventListener("change", () => {
+    if (datosProyecto && datosProyecto.guion) {
+      datosProyecto.guion.sin_texto = checkSinTexto.checked;
+    }
+    screenOverlayText.textContent = checkSinTexto.checked ? "" : (datosProyecto.guion?.escenas?.[escenaSeleccionadaIdx]?.texto_pantalla || "");
+    actualizarLineaTiempo();
+  });
+}
 
 btnComenzarEdicion.addEventListener("click", async () => {
   if (!canalActual || !proyectoActual) {
@@ -1223,15 +1442,24 @@ function configurarEventos() {
     videoPreview.addEventListener("play", () => actualizarBotonPlayPause(true));
     videoPreview.addEventListener("pause", () => actualizarBotonPlayPause(false));
     videoPreview.addEventListener("timeupdate", () => {
-      if (playerTimeDisplay && videoPreview.duration) {
-        playerTimeDisplay.textContent = `${formatearTiempo(videoPreview.currentTime)} / ${formatearTiempo(videoPreview.duration)}`;
-      }
+      actualizarIndicadorTiempo();
     });
     videoPreview.addEventListener("loadedmetadata", () => {
-      if (playerTimeDisplay && videoPreview.duration) {
-        playerTimeDisplay.textContent = `00:00 / ${formatearTiempo(videoPreview.duration)}`;
-      }
+      actualizarIndicadorTiempo();
       actualizarBotonPlayPause(!videoPreview.paused);
+    });
+    videoPreview.addEventListener("ended", () => {
+      if (modoSecuenciaCompleta) {
+        reproducirPasoSecuencia(indiceSecuenciaActual + 1);
+      } else {
+        actualizarBotonPlayPause(false);
+      }
+    });
+    videoPreview.addEventListener("error", (e) => {
+      if (modoSecuenciaCompleta) {
+        console.warn("Error en video durante secuencia completa, avanzando a la siguiente escena:", e);
+        reproducirPasoSecuencia(indiceSecuenciaActual + 1);
+      }
     });
     videoPreview.addEventListener("click", () => {
       alternarReproduccion();
@@ -1255,10 +1483,19 @@ function configurarEventos() {
   if (btnReiniciarVideo) {
     btnReiniciarVideo.addEventListener("click", (e) => {
       e.preventDefault();
-      if (videoPreview && videoPreview.src && videoPreview.style.display !== "none") {
+      if (modoSecuenciaCompleta) {
+        reproducirPasoSecuencia(0);
+      } else if (videoPreview && videoPreview.src && videoPreview.style.display !== "none") {
         videoPreview.currentTime = 0;
         videoPreview.play().then(() => actualizarBotonPlayPause(true)).catch(() => {});
       }
+    });
+  }
+
+  if (btnReproducirTodo) {
+    btnReproducirTodo.addEventListener("click", (e) => {
+      e.preventDefault();
+      alternarReproduccionSecuencia();
     });
   }
 
@@ -1266,6 +1503,7 @@ function configurarEventos() {
     btnMuteVideo.addEventListener("click", (e) => {
       e.preventDefault();
       videoPreview.muted = !videoPreview.muted;
+      if (audioPreview) audioPreview.muted = videoPreview.muted;
       btnMuteVideo.textContent = videoPreview.muted ? "🔇" : "🔊";
       btnMuteVideo.title = videoPreview.muted ? "Activar sonido" : "Silenciar sonido";
     });

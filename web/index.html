@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>RF-UneClip ( AKDYA )</title>
-    <link rel="stylesheet" href="styles.css?v=3.7" />
+    <link rel="stylesheet" href="styles.css?v=3.9" />
   </head>
   <body>
     <!-- Encabezado Superior -->
@@ -97,7 +97,7 @@
             <div class="settings-card-header">
               <span class="settings-card-badge">🎬 Ajustes de Video y Efectos</span>
               <label class="toggle-control" title="Activar o desactivar títulos y textos sobreimpresos">
-                <input type="checkbox" id="checkSinTexto" />
+                <input type="checkbox" id="checkSinTexto" checked />
                 <span class="toggle-label">📝 Sin texto en pantalla</span>
               </label>
             </div>
@@ -252,11 +252,11 @@
             <div class="phone-screen" id="pantallaPreview">
               <video
                 id="videoPreview"
-                loop
                 playsinline
                 controls
                 style="display: none; width: 100%; height: 100%; object-fit: cover;"
               ></video>
+              <audio id="audioPreview" style="display: none;"></audio>
               <div id="screenPlaceholder" class="screen-placeholder">
                 <img src="assets/logo.png" alt="AKDYA Logo" style="max-width: 95px; max-height: 75px; object-fit: contain; margin-bottom: 12px; filter: drop-shadow(0 4px 14px rgba(0,0,0,0.7)); opacity: 0.95;" />
                 <div style="font-weight: 700; color: #fff; font-size: 14px;">AKDYA Video Studio</div>
@@ -283,7 +283,10 @@
           <button id="btnPlayPauseVideo" class="btn btn-primary" style="padding: 5px 14px; font-size: 12px; display: inline-flex; align-items: center; gap: 6px;">
             <span id="iconoPlayPause">▶</span> <span id="textoPlayPause">Reproducir</span>
           </button>
-          <button id="btnReiniciarVideo" class="btn btn-secondary" style="padding: 5px 10px; font-size: 12px;" title="Volver al inicio de la escena">⏮</button>
+          <button id="btnReiniciarVideo" class="btn btn-secondary" style="padding: 5px 10px; font-size: 12px;" title="Volver al inicio de la escena / secuencia">⏮</button>
+          <button id="btnReproducirTodo" class="btn btn-secondary btn-ver-todo" style="padding: 5px 12px; font-size: 12px; display: inline-flex; align-items: center; gap: 6px;" title="Previsualizar el video completo uniendo las escenas en vivo antes de exportar">
+            <span id="iconoReproducirTodo">🎬</span> <span id="textoReproducirTodo">Ver Todo Completo</span>
+          </button>
           <span id="playerTimeDisplay" class="player-time-display">00:00 / 00:00</span>
           <button id="btnMuteVideo" class="btn btn-secondary" style="padding: 5px 10px; font-size: 12px;" title="Activar / Desactivar sonido">🔊</button>
         </div>
@@ -619,6 +622,6 @@
     <!-- Contenedor de notificaciones flotantes (Toast) -->
     <div class="toast-container" id="toastContainer"></div>
 
-    <script src="app.js?v=3.7"></script>
+    <script src="app.js?v=3.9"></script>
   </body>
 </html>

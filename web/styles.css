@@ -508,6 +508,38 @@ textarea.form-control {
   user-select: none;
 }
 
+.btn-ver-todo {
+  background: rgba(99, 102, 241, 0.2);
+  color: #c7d2fe;
+  border: 1px solid rgba(99, 102, 241, 0.45);
+  transition: all 0.2s ease;
+}
+
+.btn-ver-todo:hover {
+  background: rgba(99, 102, 241, 0.35);
+  color: #fff;
+  border-color: #818cf8;
+}
+
+.btn-ver-todo.active-sequence {
+  background: linear-gradient(135deg, #10b981, #059669) !important;
+  color: #fff !important;
+  border-color: #34d399 !important;
+  box-shadow: 0 0 14px rgba(16, 185, 129, 0.5) !important;
+  animation: pulse-glow-sequence 1.8s infinite ease-in-out;
+}
+
+@keyframes pulse-glow-sequence {
+  0%, 100% {
+    box-shadow: 0 0 10px rgba(16, 185, 129, 0.4);
+    transform: scale(1);
+  }
+  50% {
+    box-shadow: 0 0 18px rgba(16, 185, 129, 0.75);
+    transform: scale(1.02);
+  }
+}
+
 .overlay-play-btn {
   position: absolute;
   top: 50%;
