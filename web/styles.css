@@ -646,11 +646,28 @@ textarea.form-control {
   border-color: var(--accent-color);
 }
 
+.toggle-control:has(input:checked) {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+
 .toggle-control input[type="checkbox"] {
   cursor: pointer;
   accent-color: var(--accent-color);
   width: 14px;
   height: 14px;
+}
+
+.toggle-control:has(input:checked) {
+  background: rgba(239, 68, 68, 0.15);
+  border-color: rgba(239, 68, 68, 0.5);
+  color: #fca5a5;
+}
+
+.toggle-control:has(input:checked) .toggle-label {
+  color: #fca5a5;
+  font-weight: 700;
 }
 
 .settings-card-body {
