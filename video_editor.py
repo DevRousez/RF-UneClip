@@ -467,6 +467,66 @@ def buscar_audio_existente_escena(carpeta_trabajo: Path, idx: int, nombre_video:
     return None
 
 
+def buscar_video_existente_escena(carpeta_trabajo: Path, idx: int, nombre_video: str = "") -> Optional[Path]:
+    """
+    Busca de forma inteligente el archivo de video para la escena.
+    Soporta nombres exactos y nombres flexibles con palabras antes o después:
+      - 'blancanieves-Escena-2-el castillo.mp4'
+      - 'Escena-2.mp4', 'escena 2.mp4', 'escena_2.mp4'
+      - 'v17-escena-2.mp4'
+      - '2.mp4'
+    """
+    carpetas_buscar = [
+        carpeta_trabajo / "escenas",
+        carpeta_trabajo
+    ]
+    
+    # 1. Probar ruta exacta si se pasó nombre_video
+    if nombre_video:
+        for c in carpetas_buscar:
+            f = c / nombre_video
+            if f.is_file() and f.stat().st_size > 0:
+                return f
+
+    # 2. Extraer número de escena esperado
+    num_esperado = idx
+    if nombre_video:
+        m_num = re.search(r"(?:escena|esena|scene)[\s_-]*(\d+)", nombre_video, re.IGNORECASE)
+        if m_num:
+            num_esperado = int(m_num.group(1))
+        else:
+            m_dig = re.search(r"(\d+)", nombre_video)
+            if m_dig:
+                num_esperado = int(m_dig.group(1))
+
+    patron_escena = re.compile(rf"(?:^|[^\d])(?:escena|esena|scene)[\s_-]*0*{num_esperado}(?:[^\d]|$)", re.IGNORECASE)
+    patron_numero = re.compile(rf"(?:^|[^\d])0*{num_esperado}(?:[^\d]|$)", re.IGNORECASE)
+
+    for c in carpetas_buscar:
+        if not c.is_dir():
+            continue
+        try:
+            archivos = [f for f in c.iterdir() if f.is_file() and f.suffix.lower() == ".mp4"]
+        except Exception:
+            continue
+        
+        # Primero buscar coincidencia con palabra 'escena' + número
+        for f in archivos:
+            if f.name.startswith("final_") or f.name.startswith("compilacion_") or "salida" in f.name.lower():
+                continue
+            if patron_escena.search(f.name):
+                return f
+
+        # Segundo buscar coincidencia de número aislado si no se encontró con 'escena'
+        for f in archivos:
+            if f.name.startswith("final_") or f.name.startswith("compilacion_") or "salida" in f.name.lower():
+                continue
+            if patron_numero.search(f.name):
+                return f
+
+    return None
+
+
 def procesar_audios_escenas(
     escenas: List[Dict[str, Any]],
     carpeta_trabajo: Path,
@@ -499,17 +559,20 @@ def procesar_audios_escenas(
         nombre_base = Path(escena["video"]).stem
         archivo_defecto = carpeta_audios / f"audio-{idx}-{nombre_base}.mp3"
         audio_especificado = escena.get("audio")
-        
-        # 1. Buscar si ya existe un audio previo generado en otro lado
-        audio_existente = buscar_audio_existente_escena(
-            carpeta_trabajo=carpeta_trabajo,
-            idx=idx,
-            nombre_video=escena["video"],
-            audio_especificado=audio_especificado
-        )
-        
+        usar_tts = escena.get("usar_tts", False) or escena.get("forzar_tts", False)
+
+        # 1. Buscar si ya existe un audio previo generado en otro lado (si no se forzó voz TTS)
+        audio_existente = None
+        if not usar_tts:
+            audio_existente = buscar_audio_existente_escena(
+                carpeta_trabajo=carpeta_trabajo,
+                idx=idx,
+                nombre_video=escena.get("video", ""),
+                audio_especificado=audio_especificado
+            )
+
         texto = escena.get("texto_voz", "").strip()
-        
+
         if audio_existente:
             print(f"   ✓ [Escena {idx}] Usando audio incorporado existente: {audio_existente.name} (en {audio_existente.parent.name}/)")
             rutas_audio.append(audio_existente)
@@ -518,10 +581,11 @@ def procesar_audios_escenas(
                 print(f"   [Escena {idx}] Sin texto de voz ni audio previo. Se usará silencio.")
                 generar_voz("...", voz, archivo_defecto)
             else:
-                print(f"   [Escena {idx}] Generando voz TTS con edge-tts: \"{texto}\" -> {archivo_defecto.name}")
+                origen_msg = " (Modo TTS solicitado por el usuario)" if usar_tts else ""
+                print(f"   [Escena {idx}] Generando voz TTS con edge-tts{origen_msg}: \"{texto}\" -> {archivo_defecto.name}")
                 generar_voz(texto, voz, archivo_defecto)
             rutas_audio.append(archivo_defecto)
-            
+
     return rutas_audio
 
 
@@ -541,20 +605,16 @@ def validar_duraciones(
     """
     print("\n⏱️  Validando duraciones de escenas...")
     detalles = []
-    
+
     for idx, (escena, ruta_audio) in enumerate(zip(escenas, rutas_audio), start=1):
-        ruta_video = carpeta_trabajo / escena["video"]
-        if not ruta_video.is_file():
-            # Buscar en subcarpeta 'escenas' si existe
-            ruta_alt = carpeta_trabajo / "escenas" / escena["video"]
-            if ruta_alt.is_file():
-                ruta_video = ruta_alt
-            else:
-                raise FileNotFoundError(
-                    f"❌ No se encontró el video de la Escena #{idx}: '{escena['video']}'. "
-                    f"Buscado en '{ruta_video}' y '{ruta_alt}'."
-                )
-                
+        nombre_v = escena.get("video", "")
+        ruta_video = buscar_video_existente_escena(carpeta_trabajo, idx, nombre_v)
+        if not ruta_video or not ruta_video.is_file():
+            raise FileNotFoundError(
+                f"❌ No se encontró el video de la Escena #{idx}: '{nombre_v}'. "
+                f"Asegúrate de que el archivo contenga 'Escena-{idx}' en su nombre (ej: 'blancanieves-Escena-{idx}-...mp4') en '{carpeta_trabajo}' o en '{carpeta_trabajo / 'escenas'}'."
+            )
+
         info_v = obtener_info_media(ruta_video)
         dur_v = info_v["duracion"]
         

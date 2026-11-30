@@ -286,11 +286,18 @@ function renderizarProyecto() {
       </div>
 
       <div class="form-group">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; flex-wrap: wrap; gap: 4px;">
           <label style="margin: 0;">Voz en Off (Narración):</label>
-          <span style="font-size: 11px; color: ${audioExistente ? 'var(--success)' : 'var(--text-dim)'}; font-weight: 600;">
-            ${audioExistente ? '✓ Audio propio: ' + audioExistente : '⚡ Se generará con TTS'}
-          </span>
+          <div style="display: flex; align-items: center; gap: 6px;">
+            <span style="font-size: 11px; font-weight: 600; color: ${audioExistente ? (escena.usar_tts ? '#f59e0b' : 'var(--success)') : 'var(--text-dim)'};">
+              ${audioExistente ? (escena.usar_tts ? '⚡ Usando texto (TTS)' : '✓ Audio propio: ' + audioExistente) : '⚡ Se generará con TTS'}
+            </span>
+            ${audioExistente ? `
+              <button type="button" class="btn-toggle-tts" data-index="${idx}" style="font-size: 10px; padding: 2px 7px; background: ${escena.usar_tts ? 'rgba(16, 185, 129, 0.2)' : 'rgba(99, 102, 241, 0.25)'}; border: 1px solid ${escena.usar_tts ? '#10b981' : '#818cf8'}; color: ${escena.usar_tts ? '#34d399' : '#c7d2fe'}; border-radius: 4px; cursor: pointer;" title="${escena.usar_tts ? 'Volver a usar el archivo de audio propio adjunto' : 'Ignorar el archivo de audio propio y generar narración con TTS desde el texto'}">
+                ${escena.usar_tts ? '🎙️ Usar audio propio' : '📝 Usar narración de texto'}
+              </button>
+            ` : ''}
+          </div>
         </div>
         <textarea class="form-control input-texto-voz" data-index="${idx}" placeholder="Texto que narrará la voz en off...">${escena.texto_voz || ''}</textarea>
       </div>
@@ -312,13 +319,34 @@ function renderizarProyecto() {
         e.target.tagName !== "TEXTAREA" &&
         !e.target.classList.contains("dropzone") &&
         !e.target.classList.contains("btn-eliminar-escena") &&
-        !e.target.classList.contains("btn-play-escena")
+        !e.target.classList.contains("btn-play-escena") &&
+        !e.target.classList.contains("btn-toggle-tts")
       ) {
         seleccionarEscena(idx, false);
       }
     });
 
     contenedorEscenas.appendChild(card);
+  });
+
+  // Botón para alternar entre audio propio y texto TTS
+  document.querySelectorAll(".btn-toggle-tts").forEach(btn => {
+    btn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      const i = parseInt(btn.dataset.index);
+      const esc = escenas[i];
+      esc.usar_tts = !esc.usar_tts;
+
+      const audioF = datosProyecto.archivos_audio_existentes ? (datosProyecto.archivos_audio_existentes[i] || datosProyecto.archivos_audio_existentes[String(i)]) : "";
+      if (esc.usar_tts) {
+        mostrarNotificacion(`Escena ${i + 1}: Modo narración de texto (TTS) activado.`, "info");
+      } else {
+        mostrarNotificacion(`Escena ${i + 1}: Usando audio propio (${audioF}).`, "exito");
+      }
+
+      await guardarGuion(true);
+      renderizarProyecto();
+    });
   });
 
   // Evento para botones directos de reproducir escena
@@ -644,7 +672,7 @@ async function reproducirPasoSecuencia(idxSecuencia) {
 
   // Audio / Narración sincronizada si existe
   const audioNombre = datosProyecto.archivos_audio_existentes ? (datosProyecto.archivos_audio_existentes[idxOriginal] || datosProyecto.archivos_audio_existentes[String(idxOriginal)]) : null;
-  const reproducirAudio = audioNombre && (!checkSinVoz || !checkSinVoz.checked);
+  const reproducirAudio = !escena.usar_tts && audioNombre && (!checkSinVoz || !checkSinVoz.checked);
 
   if (audioPreview) {
     if (reproducirAudio) {
@@ -774,9 +802,12 @@ function actualizarLineaTiempo() {
     const audioExistente = datosProyecto.archivos_audio_existentes ? (datosProyecto.archivos_audio_existentes[idx] || datosProyecto.archivos_audio_existentes[String(idx)]) : null;
     const durA_real = datosProyecto.duraciones_audio ? (datosProyecto.duraciones_audio[idx] || datosProyecto.duraciones_audio[String(idx)] || 0) : 0;
 
+    const usarTTS = Boolean(escena.usar_tts);
+    const audioActivo = !usarTTS && audioExistente;
+
     const longitudTexto = (escena.texto_voz || "").trim().length;
     const durA_estimada = longitudTexto > 0 ? Math.max(1.5, longitudTexto / 13) : 0;
-    const durA = durA_real > 0 ? durA_real : durA_estimada;
+    const durA = (audioActivo && durA_real > 0) ? durA_real : durA_estimada;
 
     const esAlertaAudio = durA > durV;
     const durMaxEscena = Math.max(durV, durA);
@@ -825,9 +856,9 @@ function actualizarLineaTiempo() {
     } else {
       clipA.className = `timeline-clip clip-audio ${estaActiva ? 'active-timeline-clip' : ''} ${esAlertaAudio ? 'warning' : ''}`;
       const txtAlerta = esAlertaAudio ? `⚠️ +${(durA - durV).toFixed(1)}s` : '';
-      const etiquetaAudio = audioExistente ? 'Propio' : (longitudTexto > 0 ? 'TTS' : 'Sin audio');
+      const etiquetaAudio = audioActivo ? 'Propio' : (longitudTexto > 0 ? 'TTS' : 'Sin audio');
       clipA.innerHTML = `<span>🎙️ Voz #${idx + 1} (${etiquetaAudio} ${Math.round(volVoz * 100)}%) ${txtAlerta}</span><span class="clip-badge">${durA.toFixed(1)}s</span>`;
-      clipA.title = audioExistente ? `Audio incorporado: ${audioExistente} (${durA.toFixed(1)}s)` : (longitudTexto > 0 ? `Se generará por TTS (${durA.toFixed(1)}s)` : "Sin texto de narración");
+      clipA.title = audioActivo ? `Audio propio incorporado: ${audioExistente} (${durA.toFixed(1)}s)` : (longitudTexto > 0 ? `Narración de texto por voz TTS (${durA.toFixed(1)}s)` : "Sin texto de narración");
     }
     clipA.addEventListener("click", () => seleccionarEscena(idx));
     pistaAudio.appendChild(clipA);

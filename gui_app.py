@@ -137,16 +137,22 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
                         self.servir_archivo_local(r)
                         return
 
-                # Si no se encontró por nombre exacto, buscar por número de escena (ej. 1.mp4 o esena 1.mp4)
-                m = re.search(r"(\d+)", nombre_archivo)
-                if m:
-                    num = m.group(1)
-                    for alt in [f"{num}.mp4", f"esena {num}.mp4", f"escena {num}.mp4", f"escena-{num}.mp4", f"escena_{num}.mp4"]:
-                        for sub in ["escenas", ""]:
-                            cand = (carpeta_canal / proyecto / sub / alt) if sub else (carpeta_canal / proyecto / alt)
-                            if cand.is_file():
-                                self.servir_archivo_local(cand)
-                                return
+                # Si no se encontró por nombre exacto, buscar de forma inteligente por número de escena
+                m = re.search(r"(?:escena|esena|scene)[\s_-]*(\d+)", nombre_archivo, re.IGNORECASE)
+                num = int(m.group(1)) if m else None
+                if not num:
+                    m_dig = re.search(r"(\d+)", nombre_archivo)
+                    num = int(m_dig.group(1)) if m_dig else None
+                if num is not None:
+                    cand = video_editor.buscar_video_existente_escena(carpeta_canal / proyecto, num, nombre_archivo)
+                    if cand and cand.is_file():
+                        self.servir_archivo_local(cand)
+                        return
+                    # También si se trata de un audio
+                    cand_a = video_editor.buscar_audio_existente_escena(carpeta_canal / proyecto, num, nombre_archivo)
+                    if cand_a and cand_a.is_file():
+                        self.servir_archivo_local(cand_a)
+                        return
                 print(f"[AVISO] Archivo multimedia no encontrado: '{nombre_archivo}' en {carpeta_canal / proyecto}")
             self.send_error(404, "Archivo no encontrado")
             return
@@ -439,11 +445,20 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
 
         if archivos_disco:
             def _clave_orden_natural(p):
-                return [int(c) if c.isdigit() else c.lower() for c in re.split(r"(\d+)", p.name)]
+                m_esc = re.search(r"(?:escena|esena|scene)[\s_-]*(\d+)", p.name, re.IGNORECASE)
+                if m_esc:
+                    return (int(m_esc.group(1)), p.name.lower())
+                m_dig = re.search(r"(\d+)", p.name)
+                if m_dig:
+                    return (int(m_dig.group(1)), p.name.lower())
+                return (9999, p.name.lower())
+
             archivos_disco.sort(key=_clave_orden_natural)
 
             for f_extra in archivos_disco:
-                m_num = re.search(r"(\d+)", f_extra.name)
+                m_num = re.search(r"(?:escena|esena|scene)[\s_-]*(\d+)", f_extra.name, re.IGNORECASE)
+                if not m_num:
+                    m_num = re.search(r"(\d+)", f_extra.name)
                 num_txt = m_num.group(1) if m_num else str(len(guion["escenas"]) + 1)
                 guion["escenas"].append({
                     "video": f_extra.name,
@@ -464,40 +479,19 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
         duraciones_video = {}
         archivos_audio_existentes = {}
         duraciones_audio = {}
-        
+
         for idx, escena in enumerate(guion.get("escenas", []), start=1):
             nombre_v = escena.get("video", "")
-            rutas_posibles = [
-                carpeta / nombre_v,
-                carpeta / "escenas" / nombre_v
-            ]
-            encontrado = False
-            for r in rutas_posibles:
-                if r.is_file() and r.stat().st_size > 0:
-                    archivos_existentes[nombre_v] = True
-                    encontrado = True
-                    break
-
-            if not encontrado:
-                m_num = re.search(r"(\d+)", nombre_v)
-                if m_num:
-                    num = m_num.group(1)
-                    for alt in [f"{num}.mp4", f"esena {num}.mp4", f"escena {num}.mp4", f"escena-{num}.mp4", f"escena_{num}.mp4"]:
-                        for base in [carpeta / "escenas", carpeta]:
-                            cand = base / alt
-                            if cand.is_file() and cand.stat().st_size > 0:
-                                r = cand
-                                encontrado = True
-                                archivos_existentes[nombre_v] = True
-                                break
-                        if encontrado:
-                            break
-
-            if encontrado and r:
+            r = video_editor.buscar_video_existente_escena(carpeta, idx, nombre_v)
+            if r and r.is_file() and r.stat().st_size > 0:
+                archivos_existentes[nombre_v] = True
+                if r.name != nombre_v:
+                    archivos_existentes[r.name] = True
                 if shutil.which("ffprobe"):
                     try:
                         info = video_editor.obtener_info_media(r)
                         duraciones_video[nombre_v] = info["duracion"]
+                        duraciones_video[r.name] = info["duracion"]
                     except Exception:
                         duraciones_video[nombre_v] = 10.0
                 else:
@@ -505,7 +499,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             else:
                 archivos_existentes[nombre_v] = False
                 duraciones_video[nombre_v] = 10.0
-                
+
             # Buscar audio existente incorporado
             audio_hallado = video_editor.buscar_audio_existente_escena(
                 carpeta_trabajo=carpeta,
