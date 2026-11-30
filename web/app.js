@@ -27,6 +27,11 @@ const selectVolumenVideo = document.getElementById("selectVolumenVideo");
 const selectVolumenVoz = document.getElementById("selectVolumenVoz");
 const checkSinVoz = document.getElementById("checkSinVoz");
 const checkSinTexto = document.getElementById("checkSinTexto");
+const selectTransicion = document.getElementById("selectTransicion");
+const selectDuracionTransicion = document.getElementById("selectDuracionTransicion");
+const inputDuracionTransicion = document.getElementById("inputDuracionTransicion");
+const compiladorTransicion = document.getElementById("compiladorTransicion");
+const compiladorDuracionTransicion = document.getElementById("compiladorDuracionTransicion");
 const videoPreview = document.getElementById("videoPreview");
 const screenPlaceholder = document.getElementById("screenPlaceholder");
 const screenOverlayText = document.getElementById("screenOverlayText");
@@ -44,6 +49,15 @@ const pistaAudio = document.getElementById("pistaAudio");
 const pistaTexto = document.getElementById("pistaTexto");
 const duracionEstimada = document.getElementById("duracionEstimada");
 const toastContainer = document.getElementById("toastContainer");
+
+function obtenerDuracionTransicion() {
+  if (!selectDuracionTransicion) return 0.5;
+  if (selectDuracionTransicion.value === "custom") {
+    const val = parseFloat(inputDuracionTransicion ? inputDuracionTransicion.value : "0.5");
+    return isNaN(val) || val <= 0 ? 0.5 : val;
+  }
+  return parseFloat(selectDuracionTransicion.value) || 0.5;
+}
 
 // =============================================================================
 // NOTIFICACIONES FLOTANTES (No bloqueantes)
@@ -195,6 +209,25 @@ function renderizarProyecto() {
     selectFormato.value = guion.formato;
   }
   actualizarVistaFormato();
+
+  // Establecer transición y duración si vienen en el guion
+  if (guion.transicion && selectTransicion) {
+    selectTransicion.value = guion.transicion;
+  }
+  if (guion.duracion_transicion !== undefined && selectDuracionTransicion) {
+    const dStr = String(guion.duracion_transicion);
+    const opcionExistente = Array.from(selectDuracionTransicion.options).find(o => o.value === dStr);
+    if (opcionExistente) {
+      selectDuracionTransicion.value = dStr;
+      if (inputDuracionTransicion) inputDuracionTransicion.style.display = "none";
+    } else {
+      selectDuracionTransicion.value = "custom";
+      if (inputDuracionTransicion) {
+        inputDuracionTransicion.value = dStr;
+        inputDuracionTransicion.style.display = "inline-block";
+      }
+    }
+  }
 
   // 1. Renderizar lista de escenas
   contenedorEscenas.innerHTML = "";
@@ -501,6 +534,8 @@ function actualizarLineaTiempo() {
 
   let duracionTotal = 0;
   let escenasActivasCount = 0;
+  const trans = selectTransicion ? selectTransicion.value : "fade";
+  const durTrans = typeof obtenerDuracionTransicion === "function" ? obtenerDuracionTransicion() : 0.5;
 
   escenas.forEach((escena, idx) => {
     // Si la escena fue desmarcada, no se añade a la línea de tiempo
@@ -519,6 +554,16 @@ function actualizarLineaTiempo() {
     const esAlertaAudio = durA > durV;
     const durMaxEscena = Math.max(durV, durA);
     duracionTotal += durMaxEscena;
+
+    // Si hay más de una escena y la transición no es corte directo, mostrar el indicador de fundido
+    if (escenasActivasCount > 1 && trans !== "corte") {
+      const badgeT = document.createElement("div");
+      badgeT.className = "timeline-transition-badge";
+      const iconoTrans = trans === "fadeblack" ? "🌑" : (trans === "wipeleft" ? "↔️" : "✨");
+      badgeT.title = `Transición '${trans}' con fundido cruzado de ${durTrans}s (xfade + acrossfade)`;
+      badgeT.innerHTML = `${iconoTrans} ${durTrans}s`;
+      pistaVideo.appendChild(badgeT);
+    }
 
     // 1. Clip Video
     const clipV = document.createElement("div");
@@ -562,7 +607,11 @@ function actualizarLineaTiempo() {
     duracionEstimada.textContent = "⚠️ Ninguna escena activa seleccionada";
     pistaVideo.innerHTML = "<div style='color: var(--text-dim); padding: 8px;'>Marca al menos una escena para incluirla en la edición.</div>";
   } else {
-    duracionEstimada.textContent = `Duración estimada (${escenasActivasCount} escenas): ~${duracionTotal.toFixed(1)}s`;
+    if (escenasActivasCount > 1 && trans !== "corte") {
+      duracionTotal = Math.max(0.5, duracionTotal - (durTrans * (escenasActivasCount - 1)));
+    }
+    const infoTrans = (escenasActivasCount > 1 && trans !== "corte") ? ` (con ${escenasActivasCount - 1} fundidos ✨ ${durTrans}s)` : "";
+    duracionEstimada.textContent = `Duración estimada (${escenasActivasCount} escenas): ~${duracionTotal.toFixed(1)}s${infoTrans}`;
   }
 }
 
@@ -691,6 +740,10 @@ async function guardarGuion(silencioso = false) {
   if (selectFormato) {
     datosProyecto.guion.formato = selectFormato.value;
   }
+  if (selectTransicion) {
+    datosProyecto.guion.transicion = selectTransicion.value;
+  }
+  datosProyecto.guion.duracion_transicion = obtenerDuracionTransicion();
 
   try {
     const res = await fetch("/api/proyecto/guardar", {
@@ -807,6 +860,8 @@ btnComenzarEdicion.addEventListener("click", async () => {
   const volVoz = parseFloat(selectVolumenVoz.value);
   const sinVoz = (checkSinVoz && checkSinVoz.checked) || (volVoz === 0);
   const formatoSeleccionado = selectFormato ? selectFormato.value : "9:16";
+  const transicionSeleccionada = selectTransicion ? selectTransicion.value : "fade";
+  const duracionTransicionSeleccionada = obtenerDuracionTransicion();
 
   try {
     const res = await fetch("/api/comenzar_edicion", {
@@ -820,7 +875,9 @@ btnComenzarEdicion.addEventListener("click", async () => {
         sin_voz: sinVoz,
         volumen_video: volVid,
         volumen_voz: volVoz,
-        formato: formatoSeleccionado
+        formato: formatoSeleccionado,
+        transicion: transicionSeleccionada,
+        duracion_transicion: duracionTransicionSeleccionada
       })
     });
     const data = await res.json();
@@ -1090,12 +1147,20 @@ function configurarEventos() {
     renderAcciones.style.display = "none";
 
     const formatoComp = compiladorFormato ? compiladorFormato.value : "16:9";
+    const transComp = compiladorTransicion ? compiladorTransicion.value : "fade";
+    const durComp = compiladorDuracionTransicion ? parseFloat(compiladorDuracionTransicion.value) : 0.5;
 
     try {
       const res = await fetch("/api/compilar", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ videos: lineas, salida: salida, formato: formatoComp })
+        body: JSON.stringify({
+          videos: lineas,
+          salida: salida,
+          formato: formatoComp,
+          transicion: transComp,
+          duracion_transicion: durComp
+        })
       });
       const data = await res.json();
       iniciarSondeoProgreso();
@@ -1104,6 +1169,45 @@ function configurarEventos() {
       renderAcciones.style.display = "flex";
     }
   });
+
+  // Eventos de configuración de transición entre escenas
+  if (selectTransicion) {
+    selectTransicion.addEventListener("change", () => {
+      if (datosProyecto && datosProyecto.guion) {
+        datosProyecto.guion.transicion = selectTransicion.value;
+      }
+      actualizarLineaTiempo();
+    });
+  }
+
+  if (selectDuracionTransicion) {
+    selectDuracionTransicion.addEventListener("change", () => {
+      if (selectDuracionTransicion.value === "custom") {
+        if (inputDuracionTransicion) {
+          inputDuracionTransicion.style.display = "inline-block";
+          inputDuracionTransicion.focus();
+        }
+      } else {
+        if (inputDuracionTransicion) {
+          inputDuracionTransicion.style.display = "none";
+          inputDuracionTransicion.value = selectDuracionTransicion.value;
+        }
+      }
+      if (datosProyecto && datosProyecto.guion) {
+        datosProyecto.guion.duracion_transicion = obtenerDuracionTransicion();
+      }
+      actualizarLineaTiempo();
+    });
+  }
+
+  if (inputDuracionTransicion) {
+    inputDuracionTransicion.addEventListener("input", () => {
+      if (datosProyecto && datosProyecto.guion) {
+        datosProyecto.guion.duracion_transicion = obtenerDuracionTransicion();
+      }
+      actualizarLineaTiempo();
+    });
+  }
 
   // Delegación global para añadir escena
   document.addEventListener("click", (e) => {

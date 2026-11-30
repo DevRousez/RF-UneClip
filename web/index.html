@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>RF-UneClip ( AKDYA )</title>
-    <link rel="stylesheet" href="styles.css?v=3.5" />
+    <link rel="stylesheet" href="styles.css?v=3.6" />
   </head>
   <body>
     <!-- Encabezado Superior -->
@@ -175,6 +175,58 @@
               <option value="0.5">50% (Baja)</option>
               <option value="0">0% (Silenciada)</option>
             </select>
+          </div>
+
+          <!-- Transición entre escenas (xfade + acrossfade) -->
+          <div class="config-item">
+            <label
+              for="selectTransicion"
+              title="Efecto de transición para unir escenas sin saltos ni pausas"
+              >✨ Transición:</label
+            >
+            <select
+              id="selectTransicion"
+              class="form-control"
+              style="width: auto; padding: 4px 8px; font-weight: 600"
+            >
+              <option value="fade" selected>✨ Disolver (xfade)</option>
+              <option value="dissolve">💫 Disolución suave</option>
+              <option value="fadeblack">🌑 Fundido a negro</option>
+              <option value="wipeleft">↔️ Cortinilla</option>
+              <option value="corte">⚡ Corte directo</option>
+            </select>
+          </div>
+
+          <!-- Duración del fundido parametrizable -->
+          <div class="config-item" id="grupoDuracionTransicion">
+            <label
+              for="selectDuracionTransicion"
+              title="Duración del fundido de video (xfade) y audio (acrossfade)"
+              >⏱️ Fundido:</label
+            >
+            <select
+              id="selectDuracionTransicion"
+              class="form-control"
+              style="width: auto; padding: 4px 6px"
+            >
+              <option value="0.2">0.2s (Rápido)</option>
+              <option value="0.3">0.3s</option>
+              <option value="0.5" selected>0.5s (Recomendado)</option>
+              <option value="0.8">0.8s (Suave)</option>
+              <option value="1.0">1.0s (Largo)</option>
+              <option value="custom">✏️ Personalizado...</option>
+            </select>
+            <input
+              type="number"
+              id="inputDuracionTransicion"
+              class="form-control"
+              style="width: 72px; padding: 4px 6px; display: none"
+              min="0.1"
+              max="3.0"
+              step="0.1"
+              value="0.5"
+              title="Duración en segundos (ej. 0.5)"
+            />
           </div>
 
           <!-- Botón/Casilla para Desactivar o Activar Voz en Off -->
@@ -483,6 +535,27 @@
             <option value="1:1">⏹️ 1:1 Cuadrado (Instagram 1080x1080)</option>
           </select>
         </div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+          <div class="form-group">
+            <label>✨ Transición:</label>
+            <select id="compiladorTransicion" class="form-control" style="font-weight: 600">
+              <option value="fade" selected>✨ Disolver (xfade)</option>
+              <option value="dissolve">💫 Disolución suave</option>
+              <option value="fadeblack">🌑 Fundido a negro</option>
+              <option value="wipeleft">↔️ Cortinilla</option>
+              <option value="corte">⚡ Corte directo</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>⏱️ Duración Fundido:</label>
+            <select id="compiladorDuracionTransicion" class="form-control">
+              <option value="0.3">0.3 seg (Rápido)</option>
+              <option value="0.5" selected>0.5 seg (Recomendado)</option>
+              <option value="0.8">0.8 seg (Suave)</option>
+              <option value="1.0">1.0 seg (Largo)</option>
+            </select>
+          </div>
+        </div>
         <div class="modal-footer">
           <button class="btn btn-secondary" id="btnCerrarCompilador">
             Cancelar
@@ -549,6 +622,6 @@
     <!-- Contenedor de notificaciones flotantes (Toast) -->
     <div class="toast-container" id="toastContainer"></div>
 
-    <script src="app.js?v=3.5"></script>
+    <script src="app.js?v=3.6"></script>
   </body>
 </html>

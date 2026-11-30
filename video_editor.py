@@ -752,24 +752,76 @@ def procesar_escena(
 
 def ensamblar_video_final(
     rutas_escenas_procesadas: List[Path],
-    ruta_video_final: Path
+    ruta_video_final: Path,
+    transicion: str = "fade",
+    duracion_transicion: float = 0.5
 ):
     """
     Une todas las escenas procesadas en un único archivo final con las especificaciones
     requeridas (H.264, AAC 128k, +faststart, 720x1280, 24 fps).
+    Soporta transiciones de fundido cruzado / disolver (xfade para video y acrossfade para audio)
+    con duración personalizable (ej. 0.5s) o corte directo sin efecto.
     """
     ruta_video_final.parent.mkdir(parents=True, exist_ok=True)
-    
-    # Preparar el filtro concat para unir n escenas
+    n = len(rutas_escenas_procesadas)
+    if n == 0:
+        raise ValueError("No hay escenas para ensamblar.")
+
     inputs = []
-    filter_concat_in = ""
     for idx, p in enumerate(rutas_escenas_procesadas):
         inputs.extend(["-i", str(p)])
-        filter_concat_in += f"[{idx}:v][{idx}:a]"
-        
-    n = len(rutas_escenas_procesadas)
-    filter_complex = f"{filter_concat_in}concat=n={n}:v=1:a=1[v][a]"
-    
+
+    es_corte = (
+        n <= 1 or
+        transicion in ("corte", "ninguna", "none", "", None) or
+        duracion_transicion <= 0
+    )
+
+    if es_corte:
+        filter_concat_in = "".join(f"[{i}:v][{i}:a]" for i in range(n))
+        filter_complex = f"{filter_concat_in}concat=n={n}:v=1:a=1[v][a]"
+        modo_txt = "Corte directo (concat)"
+    else:
+        # Medir duración real de cada clip para calcular los offsets de xfade
+        duraciones = []
+        for p in rutas_escenas_procesadas:
+            info = obtener_info_media(p)
+            duraciones.append(max(0.4, float(info.get("duracion", 5.0))))
+
+        dur = float(duracion_transicion)
+        dur_max_permitida = min(duraciones) * 0.45
+        if dur > dur_max_permitida:
+            dur = max(0.1, dur_max_permitida)
+            print(f"⚠️ Duración de transición ajustada a {dur:.2f}s para adecuarse a la escena más corta.")
+
+        tipo_xfade = transicion if transicion in ("fade", "dissolve", "fadeblack", "fadewhite", "wipeleft", "wiperight") else "fade"
+        modo_txt = f"Transición '{tipo_xfade}' con {dur:.2f}s de fundido (xfade + acrossfade)"
+
+        v_filters = []
+        a_filters = []
+
+        offset = duraciones[0] - dur
+        dur_acumulada = duraciones[0] + duraciones[1] - dur
+        v_prev = "v" if n == 2 else "v1"
+        a_prev = "a" if n == 2 else "a1"
+
+        v_filters.append(f"[0:v][1:v]xfade=transition={tipo_xfade}:duration={dur:.3f}:offset={offset:.3f}[{v_prev}]")
+        a_filters.append(f"[0:a][1:a]acrossfade=d={dur:.3f}[{a_prev}]")
+
+        for i in range(2, n):
+            v_curr = "v" if i == n - 1 else f"v{i}"
+            a_curr = "a" if i == n - 1 else f"a{i}"
+            offset = dur_acumulada - dur
+            dur_acumulada += duraciones[i] - dur
+            v_filters.append(f"[{v_prev}][{i}:v]xfade=transition={tipo_xfade}:duration={dur:.3f}:offset={offset:.3f}[{v_curr}]")
+            a_filters.append(f"[{a_prev}][{i}:a]acrossfade=d={dur:.3f}[{a_curr}]")
+            v_prev = v_curr
+            a_prev = a_curr
+
+        filter_complex = ";".join(v_filters + a_filters)
+
+    print(f"   🎬 Uniendo {n} escenas con: {modo_txt}...")
+
     cmd = [
         "ffmpeg", "-y",
         *inputs,
@@ -786,10 +838,27 @@ def ensamblar_video_final(
         "-movflags", "+faststart",
         str(ruta_video_final)
     ]
-    
+
     res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if res.returncode != 0:
-        raise RuntimeError(f"Error al ensamblar el video final:\n{res.stderr}")
+        if not es_corte:
+            print(f"⚠️ Advertencia con xfade ({res.stderr[-200:].strip()}), reintentando automáticamente con corte directo...")
+            filter_concat_in = "".join(f"[{i}:v][{i}:a]" for i in range(n))
+            filter_complex_fb = f"{filter_concat_in}concat=n={n}:v=1:a=1[v][a]"
+            cmd_fb = [
+                "ffmpeg", "-y", *inputs,
+                "-filter_complex", filter_complex_fb,
+                "-map", "[v]", "-map", "[a]",
+                "-c:v", "libx264", "-preset", "fast", "-crf", "20",
+                "-pix_fmt", "yuv420p", "-r", str(FPS_DEFECTO),
+                "-c:a", "aac", "-b:a", BITRATE_AUDIO, "-movflags", "+faststart",
+                str(ruta_video_final)
+            ]
+            res_fb = subprocess.run(cmd_fb, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            if res_fb.returncode != 0:
+                raise RuntimeError(f"Error al ensamblar el video final:\n{res_fb.stderr}")
+        else:
+            raise RuntimeError(f"Error al ensamblar el video final:\n{res.stderr}")
 
 
 # =============================================================================
@@ -799,12 +868,14 @@ def ensamblar_video_final(
 def compilar_videos_terminados(
     lista_videos: List[Path],
     ruta_salida: Path,
-    formato: str = "16:9"
+    formato: str = "16:9",
+    transicion: str = "fade",
+    duracion_transicion: float = 0.5
 ):
     """
     Une N videos terminados en un único video largo, normalizando resolución
     y relación de aspecto (por defecto 16:9 horizontal 1280x720 para YouTube)
-    para que no haya desincronización o bandas inesperadas.
+    con soporte opcional de fundido xfade + acrossfade o corte directo.
     """
     if not lista_videos:
         raise ValueError("La lista de videos a compilar está vacía.")
@@ -814,26 +885,80 @@ def compilar_videos_terminados(
             raise FileNotFoundError(f"No existe el video a compilar: {v}")
             
     ancho, alto = obtener_dimensiones_formato(formato)
-    print(f"\n📦 Compilando {len(lista_videos)} videos en '{ruta_salida.name}' con formato {formato} ({ancho}x{alto})...")
+    n = len(lista_videos)
+    print(f"\n📦 Compilando {n} videos en '{ruta_salida.name}' con formato {formato} ({ancho}x{alto})...")
     ruta_salida.parent.mkdir(parents=True, exist_ok=True)
-    
+
     inputs = []
-    filter_concat_in = ""
     for idx, v in enumerate(lista_videos):
         inputs.extend(["-i", str(v)])
-        filter_concat_in += f"[{idx}:v][{idx}:a]"
-        
-    n = len(lista_videos)
-    filter_complex = (
-        f"{filter_concat_in}concat=n={n}:v=1:a=1[v][a];"
-        f"[v]scale={ancho}:{alto}:force_original_aspect_ratio=decrease,pad={ancho}:{alto}:(ow-iw)/2:(oh-ih)/2,fps={FPS_DEFECTO}[vout]"
+
+    es_corte = (
+        n <= 1 or
+        transicion in ("corte", "ninguna", "none", "", None) or
+        duracion_transicion <= 0
     )
-    
+
+    if es_corte:
+        filter_concat_in = "".join(f"[{i}:v][{i}:a]" for i in range(n))
+        filter_complex = (
+            f"{filter_concat_in}concat=n={n}:v=1:a=1[v][a];"
+            f"[v]scale={ancho}:{alto}:force_original_aspect_ratio=decrease,pad={ancho}:{alto}:(ow-iw)/2:(oh-ih)/2,fps={FPS_DEFECTO}[vout]"
+        )
+        map_v = "[vout]"
+    else:
+        duraciones = []
+        for v in lista_videos:
+            info = obtener_info_media(v)
+            duraciones.append(max(0.5, float(info.get("duracion", 5.0))))
+
+        dur = float(duracion_transicion)
+        dur_max_permitida = min(duraciones) * 0.45
+        if dur > dur_max_permitida:
+            dur = max(0.1, dur_max_permitida)
+            print(f"⚠️ Duración de transición de compilación ajustada a {dur:.2f}s.")
+
+        tipo_xfade = transicion if transicion in ("fade", "dissolve", "fadeblack", "fadewhite", "wipeleft", "wiperight") else "fade"
+
+        scale_filters = []
+        for idx in range(n):
+            scale_filters.append(
+                f"[{idx}:v]scale={ancho}:{alto}:force_original_aspect_ratio=decrease,"
+                f"pad={ancho}:{alto}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={FPS_DEFECTO},format=yuv420p[vin{idx}]"
+            )
+            scale_filters.append(
+                f"[{idx}:a]aformat=sample_rates=44100:channel_layouts=stereo[ain{idx}]"
+            )
+
+        v_filters = []
+        a_filters = []
+
+        offset = duraciones[0] - dur
+        dur_acumulada = duraciones[0] + duraciones[1] - dur
+        v_prev = "vout" if n == 2 else "v1"
+        a_prev = "a" if n == 2 else "a1"
+
+        v_filters.append(f"[vin0][vin1]xfade=transition={tipo_xfade}:duration={dur:.3f}:offset={offset:.3f}[{v_prev}]")
+        a_filters.append(f"[ain0][ain1]acrossfade=d={dur:.3f}[{a_prev}]")
+
+        for i in range(2, n):
+            v_curr = "vout" if i == n - 1 else f"v{i}"
+            a_curr = "a" if i == n - 1 else f"a{i}"
+            offset = dur_acumulada - dur
+            dur_acumulada += duraciones[i] - dur
+            v_filters.append(f"[{v_prev}][vin{i}]xfade=transition={tipo_xfade}:duration={dur:.3f}:offset={offset:.3f}[{v_curr}]")
+            a_filters.append(f"[{a_prev}][ain{i}]acrossfade=d={dur:.3f}[{a_curr}]")
+            v_prev = v_curr
+            a_prev = a_curr
+
+        filter_complex = ";".join(scale_filters + v_filters + a_filters)
+        map_v = "[vout]"
+
     cmd = [
         "ffmpeg", "-y",
         *inputs,
         "-filter_complex", filter_complex,
-        "-map", "[vout]",
+        "-map", map_v,
         "-map", "[a]",
         "-c:v", "libx264",
         "-preset", "fast",
@@ -844,11 +969,30 @@ def compilar_videos_terminados(
         "-movflags", "+faststart",
         str(ruta_salida)
     ]
-    
+
     res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if res.returncode != 0:
-        raise RuntimeError(f"Error en la compilación de videos:\n{res.stderr}")
-        
+        if not es_corte:
+            print(f"⚠️ Advertencia con xfade en compilación, reintentando con corte directo...")
+            filter_concat_in = "".join(f"[{i}:v][{i}:a]" for i in range(n))
+            filter_complex_fb = (
+                f"{filter_concat_in}concat=n={n}:v=1:a=1[v][a];"
+                f"[v]scale={ancho}:{alto}:force_original_aspect_ratio=decrease,pad={ancho}:{alto}:(ow-iw)/2:(oh-ih)/2,fps={FPS_DEFECTO}[vout]"
+            )
+            cmd_fb = [
+                "ffmpeg", "-y", *inputs,
+                "-filter_complex", filter_complex_fb,
+                "-map", "[vout]", "-map", "[a]",
+                "-c:v", "libx264", "-preset", "fast", "-crf", "20",
+                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", BITRATE_AUDIO,
+                "-movflags", "+faststart", str(ruta_salida)
+            ]
+            res_fb = subprocess.run(cmd_fb, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            if res_fb.returncode != 0:
+                raise RuntimeError(f"Error en la compilación de videos:\n{res_fb.stderr}")
+        else:
+            raise RuntimeError(f"Error en la compilación de videos:\n{res.stderr}")
+
     info = obtener_info_media(ruta_salida)
     print(f"🎉 Compilación completada con éxito: {ruta_salida}")
     print(f"⏱️  Duración total del video compilado: {info['duracion']:.2f} s")
@@ -990,7 +1134,9 @@ def ejecutar_edicion(
     volumen_video: float = 0.25,
     volumen_voz: float = 1.0,
     ruta_fuente: Optional[str] = None,
-    formato: str = "9:16"
+    formato: str = "9:16",
+    transicion: Optional[str] = None,
+    duracion_transicion: Optional[float] = None
 ):
     """Ejecuta el pipeline completo de automatización de video."""
     carpeta = Path(carpeta).resolve()
@@ -1006,6 +1152,8 @@ def ejecutar_edicion(
     voz = voz_override or datos_guion.get("voz", VOZ_DEFECTO)
     formato_final = formato or datos_guion.get("formato", "9:16")
     ancho, alto = obtener_dimensiones_formato(formato_final)
+    tipo_transicion = transicion if transicion is not None else datos_guion.get("transicion", "fade")
+    dur_transicion = duracion_transicion if duracion_transicion is not None else float(datos_guion.get("duracion_transicion", 0.5))
     
     # Filtrar solo las escenas marcadas como activas
     todas_escenas = datos_guion.get("escenas", [])
@@ -1073,7 +1221,12 @@ def ejecutar_edicion(
             ruta_salida = Path(ruta_salida).resolve()
             
         print(f"\n🚀 Ensamblando video final en: {ruta_salida.name}...")
-        ensamblar_video_final(rutas_procesadas, ruta_salida)
+        ensamblar_video_final(
+            rutas_escenas_procesadas=rutas_procesadas,
+            ruta_video_final=ruta_salida,
+            transicion=tipo_transicion,
+            duracion_transicion=dur_transicion
+        )
         
         # También crear una copia o enlace en carpeta / 'salida' / 'video-final.mp4' para compatibilidad
         try:
