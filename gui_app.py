@@ -138,21 +138,20 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
                         return
 
                 # Si no se encontró por nombre exacto, buscar de forma inteligente por número de escena
-                m = re.search(r"(?:escena|esena|scene)[\s_-]*(\d+)", nombre_archivo, re.IGNORECASE)
-                num = int(m.group(1)) if m else None
-                if not num:
-                    m_dig = re.search(r"(\d+)", nombre_archivo)
-                    num = int(m_dig.group(1)) if m_dig else None
+                ext_solicitada = Path(nombre_archivo).suffix.lower()
+                num = video_editor.extraer_numero_escena(nombre_archivo)
                 if num is not None:
-                    cand = video_editor.buscar_video_existente_escena(carpeta_canal / proyecto, num, nombre_archivo)
-                    if cand and cand.is_file():
-                        self.servir_archivo_local(cand)
-                        return
-                    # También si se trata de un audio
-                    cand_a = video_editor.buscar_audio_existente_escena(carpeta_canal / proyecto, num, nombre_archivo)
-                    if cand_a and cand_a.is_file():
-                        self.servir_archivo_local(cand_a)
-                        return
+                    carpeta_proj = carpeta_canal / proyecto
+                    if ext_solicitada in (".mp3", ".wav", ".m4a", ".aac"):
+                        cand_a = video_editor.buscar_audio_existente_escena(carpeta_proj, num, nombre_archivo)
+                        if cand_a and cand_a.is_file():
+                            self.servir_archivo_local(cand_a)
+                            return
+                    else:
+                        cand = video_editor.buscar_video_existente_escena(carpeta_proj, num, nombre_archivo)
+                        if cand and cand.is_file():
+                            self.servir_archivo_local(cand)
+                            return
                 print(f"[AVISO] Archivo multimedia no encontrado: '{nombre_archivo}' en {carpeta_canal / proyecto}")
             self.send_error(404, "Archivo no encontrado")
             return
@@ -431,50 +430,119 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
         if "escenas" not in guion or not isinstance(guion["escenas"], list):
             guion["escenas"] = []
 
-        # Auto-descubrir archivos de video en la carpeta o subcarpeta 'escenas' que no estén en el guion
-        nombres_en_guion = {e.get("video") for e in guion["escenas"] if isinstance(e, dict) and "video" in e}
-        archivos_disco = []
-        for d in [carpeta / "escenas", carpeta]:
-            if d.exists() and d.is_dir():
-                for f in d.glob("*.mp4"):
-                    # Omitir videos renderizados finales o compilados
-                    if f.name.startswith("final_") or f.name.startswith("compilacion_") or "salida" in f.name.lower():
-                        continue
-                    if f.name not in nombres_en_guion and f.name not in [x.name for x in archivos_disco]:
-                        archivos_disco.append(f)
+        # 1. Sanear y sincronizar las escenas existentes en el guion (evita duplicados y videos finales)
+        escenas_limpias = []
+        numeros_cubiertos = set()
+        rutas_cubiertas = set()
+        nombres_cubiertos = set()
+        guion_modificado = False
 
-        if archivos_disco:
-            def _clave_orden_natural(p):
-                m_esc = re.search(r"(?:escena|esena|scene)[\s_-]*(\d+)", p.name, re.IGNORECASE)
-                if m_esc:
-                    return (int(m_esc.group(1)), p.name.lower())
-                m_dig = re.search(r"(\d+)", p.name)
-                if m_dig:
-                    return (int(m_dig.group(1)), p.name.lower())
-                return (9999, p.name.lower())
+        for escena in guion["escenas"]:
+            if not isinstance(escena, dict):
+                guion_modificado = True
+                continue
 
-            archivos_disco.sort(key=_clave_orden_natural)
+            nombre_v = str(escena.get("video", "")).strip()
+            if not nombre_v or video_editor.es_video_final_o_ignorable(nombre_v, proyecto):
+                guion_modificado = True
+                continue
 
-            for f_extra in archivos_disco:
-                m_num = re.search(r"(?:escena|esena|scene)[\s_-]*(\d+)", f_extra.name, re.IGNORECASE)
-                if not m_num:
-                    m_num = re.search(r"(\d+)", f_extra.name)
-                num_txt = m_num.group(1) if m_num else str(len(guion["escenas"]) + 1)
-                guion["escenas"].append({
-                    "video": f_extra.name,
-                    "texto_pantalla": f"ESCENA {num_txt}",
-                    "texto_voz": f"Texto de voz para escena {num_txt}...",
-                    "activa": True
-                })
-                nombres_en_guion.add(f_extra.name)
+            num_esc = video_editor.extraer_numero_escena(nombre_v)
+            texto_v = str(escena.get("texto_voz", "")).strip()
+            es_autogenerada = texto_v.startswith("Texto de voz para escena ")
 
+            # Descartar duplicados que hayan sido agregados automáticamente por número ya existente
+            if es_autogenerada and num_esc is not None and num_esc in numeros_cubiertos:
+                guion_modificado = True
+                continue
+
+            idx_tentativo = len(escenas_limpias) + 1
+            existe_literal = (
+                (carpeta / "escenas" / nombre_v).is_file()
+                or (carpeta / nombre_v).is_file()
+            )
+            r = video_editor.buscar_video_existente_escena(carpeta, idx_tentativo, nombre_v)
+
+            if r and r.is_file() and r.stat().st_size > 0:
+                r_res = r.resolve()
+                if es_autogenerada and r_res in rutas_cubiertas:
+                    guion_modificado = True
+                    continue
+
+                # Si el nombre en el guion era genérico (ej. 'escena-1.mp4') y no existía literal,
+                # vincular directamente al nombre real encontrado (ej. 'Aladdin-Escena-1-Derrumbe-Gancho.mp4')
+                if not existe_literal and r_res not in rutas_cubiertas and r.name != nombre_v:
+                    escena["video"] = r.name
+                    nombre_v = r.name
+                    guion_modificado = True
+
+                rutas_cubiertas.add(r_res)
+                nombres_cubiertos.add(r.name.lower())
+                num_r = video_editor.extraer_numero_escena(r.name)
+                if num_r is not None:
+                    numeros_cubiertos.add(num_r)
+
+            if num_esc is not None:
+                numeros_cubiertos.add(num_esc)
+            nombres_cubiertos.add(nombre_v.lower())
+            escenas_limpias.append(escena)
+
+        # 2. Auto-descubrir SOLO escenas genuinamente nuevas (números de escena aún no cubiertos)
+        carpeta_escenas = carpeta / "escenas"
+        candidatos_disco = []
+        if carpeta_escenas.is_dir():
+            for f in carpeta_escenas.glob("*.mp4"):
+                if f.is_file() and f.stat().st_size > 0 and not video_editor.es_video_final_o_ignorable(f.name, proyecto):
+                    candidatos_disco.append(f)
+
+        # Solo buscar en la raíz del proyecto si 'escenas/' no contiene videos, y exigiendo patrón explícito de escena
+        if not candidatos_disco:
+            for f in carpeta.glob("*.mp4"):
+                if (
+                    f.is_file()
+                    and f.stat().st_size > 0
+                    and not video_editor.es_video_final_o_ignorable(f.name, proyecto)
+                    and re.search(r"(?:escena|esena|scene)[\s_-]*\d+", f.name, re.IGNORECASE)
+                ):
+                    candidatos_disco.append(f)
+
+        nuevos_por_num: Dict[int, Path] = {}
+        for f in candidatos_disco:
+            if f.resolve() in rutas_cubiertas or f.name.lower() in nombres_cubiertos:
+                continue
+            num_f = video_editor.extraer_numero_escena(f.name)
+            if num_f is None or num_f in numeros_cubiertos:
+                continue
+            # Si hay varios archivos nuevos con el mismo número, elegir el más representativo
+            prev = nuevos_por_num.get(num_f)
+            if prev is None:
+                nuevos_por_num[num_f] = f
+            else:
+                tiene_palabra_f = bool(re.search(r"(?:escena|esena|scene)", f.name, re.IGNORECASE))
+                tiene_palabra_prev = bool(re.search(r"(?:escena|esena|scene)", prev.name, re.IGNORECASE))
+                if (tiene_palabra_f and not tiene_palabra_prev) or (tiene_palabra_f == tiene_palabra_prev and len(f.name) < len(prev.name)):
+                    nuevos_por_num[num_f] = f
+
+        for num_f in sorted(nuevos_por_num.keys()):
+            f_extra = nuevos_por_num[num_f]
+            escenas_limpias.append({
+                "video": f_extra.name,
+                "texto_pantalla": f"ESCENA {num_f}",
+                "texto_voz": "",
+                "activa": True
+            })
+            numeros_cubiertos.add(num_f)
+            guion_modificado = True
+
+        if len(escenas_limpias) != len(guion["escenas"]) or guion_modificado:
+            guion["escenas"] = escenas_limpias
             try:
                 with open(ruta_guion, "w", encoding="utf-8") as f:
                     json.dump(guion, f, indent=2, ensure_ascii=False)
             except Exception:
                 pass
 
-        # Chequear presencia de archivos de video
+        # 3. Chequear presencia y duración de archivos de video y audio para cada escena
         archivos_existentes = {}
         duraciones_video = {}
         archivos_audio_existentes = {}
@@ -500,7 +568,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
                 archivos_existentes[nombre_v] = False
                 duraciones_video[nombre_v] = 10.0
 
-            # Buscar audio existente incorporado
+            # Buscar audio existente incorporado respetando el número de escena del video
             audio_hallado = video_editor.buscar_audio_existente_escena(
                 carpeta_trabajo=carpeta,
                 idx=idx,

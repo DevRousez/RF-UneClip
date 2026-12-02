@@ -396,74 +396,164 @@ def limpiar_texto_busqueda(texto: str) -> str:
     return unicodedata.normalize('NFKD', texto).encode('ASCII', 'ignore').decode('utf-8').lower()
 
 
+def es_video_final_o_ignorable(nombre: str, nombre_proyecto: str = "") -> bool:
+    """
+    Determina si un archivo de video es un render final, compilado o salida
+    (y por tanto NO debe ser tratado como una escena individual).
+    """
+    norm = limpiar_texto_busqueda(Path(nombre).stem).strip()
+    if not norm:
+        return True
+
+    # Patrones inequívocos de videos finales o compilados
+    if (
+        norm.startswith("final_")
+        or norm.startswith("final-")
+        or norm.startswith("compilacion")
+        or norm.startswith("compilado")
+        or norm.endswith("- final")
+        or norm.endswith("_final")
+        or norm.endswith("-final")
+        or "video-final" in norm
+        or "video_final" in norm
+        or "salida" in norm
+        or "con_narracion" in norm
+        or "con narracion" in norm
+    ):
+        return True
+
+    if nombre_proyecto:
+        proj_norm = limpiar_texto_busqueda(nombre_proyecto).strip()
+        if proj_norm and norm == proj_norm:
+            return True
+
+    return False
+
+
+def extraer_numero_escena(nombre: str) -> Optional[int]:
+    """
+    Extrae el número lógico de escena de un nombre de archivo de video o audio.
+    Evita confundir números de versión ('v48') o fechas ('1 dic 26') con el número de escena.
+    Ejemplos:
+      - 'Aladdin-Escena-2-Lampara-Silueta.mp4' -> 2
+      - 'blancanieves-Escena-3-el castillo.mp4' -> 3
+      - 'Escena-4r.mp4' -> 4
+      - 'Narración Aladdín escena 1.mp3' -> 1
+      - '1-rojo-.mp4' -> 1
+      - '2.mp4' -> 2
+      - 'v48 Aladdín 1 dic 26 - FINAL.mp4' -> None
+    """
+    norm = limpiar_texto_busqueda(Path(nombre).stem).strip()
+    if not norm:
+        return None
+
+    # 1. Palabra clave explícita de escena + número (prioridad máxima)
+    m_esc = re.search(r"(?:^|[^a-z0-9])(?:escena|esena|scene)[\s_-]*0*(\d+)(?:[^\d]|$)", norm)
+    if m_esc:
+        return int(m_esc.group(1))
+
+    # 2. Palabra clave de audio / narración + número (ej: 'narracion-2.mp3', 'audio-5-escena-5.mp3')
+    m_aud = re.search(r"(?:^|[^a-z0-9])(?:narracion|audio)[\s_-]*0*(\d+)(?:[^\d]|$)", norm)
+    if m_aud:
+        return int(m_aud.group(1))
+
+    # 3. Número al comienzo del archivo (ej: '1-rojo-.mp4', '2.mp4', '03_intro.mp4')
+    m_ini = re.match(r"^0*(\d+)(?:[\s_.-]|$)", norm)
+    if m_ini:
+        return int(m_ini.group(1))
+
+    return None
+
+
 def buscar_audio_existente_escena(carpeta_trabajo: Path, idx: int, nombre_video: str, audio_especificado: Optional[str] = None) -> Optional[Path]:
     """
     Busca de forma inteligente si ya existe un archivo de audio para la escena en
     'narracion/', 'audios/' o en la raíz del proyecto.
-    Soporta nombres con o sin tildes, con mayúsculas/minúsculas o espacios:
-      - 'Narración escena 1.mp3', 'narracion escena 1.mp3'
-      - 'escena-1.mp3', 'escena 1.mp3', 'audio 1.mp3'
+    Usa coincidencias con límites estrictos de dígitos para evitar traslapes entre escenas
+    (ej. que escena 1 nunca coincida con escena 10 ni con fechas en el nombre).
     """
     carpetas_buscar = [
         carpeta_trabajo / "narracion",
         carpeta_trabajo / "audios",
         carpeta_trabajo
     ]
-    
-    stem_v = Path(nombre_video).stem
-    
-    # 1. Nombres exactos probados directamente
-    nombres_probar = []
+
+    stem_v = Path(nombre_video).stem if nombre_video else ""
+    stem_v_norm = limpiar_texto_busqueda(stem_v) if stem_v else ""
+
+    # Determinar el número real de escena a partir del video (o usar idx si no tiene número)
+    num_escena = extraer_numero_escena(nombre_video) if nombre_video else None
+    if num_escena is None:
+        num_escena = idx
+
+    # 1. Si se especificó un archivo de audio explícito en el guion, probarlo primero
     if audio_especificado:
-        nombres_probar.append(audio_especificado)
-        nombres_probar.append(Path(audio_especificado).name)
-        
-    nombres_probar.extend([
-        f"Narración escena {idx}.mp3",
-        f"Narracion escena {idx}.mp3",
-        f"narracion escena {idx}.mp3",
-        f"escena-{idx}.mp3",
-        f"escena {idx}.mp3",
-        f"escena_{idx}.mp3",
-        f"audio-{idx}.mp3",
-        f"audio {idx}.mp3",
-        f"audio_{idx}.mp3",
-        f"{stem_v}.mp3",
-        f"{idx}.mp3"
-    ])
-    
+        for c_dir in carpetas_buscar:
+            if not c_dir.is_dir():
+                continue
+            for n in [audio_especificado, Path(audio_especificado).name]:
+                f = c_dir / n
+                if f.is_file() and f.stat().st_size > 0:
+                    return f
+
+    # Patrones regex estrictos (con límite no numérico después del número)
+    pat_escena = re.compile(rf"(?:^|[^a-z0-9])(?:escena|esena|scene)[\s_-]*0*{num_escena}(?:[^\d]|$)")
+    pat_audio = re.compile(rf"(?:^|[^a-z0-9])(?:narracion|audio)[\s_-]*0*{num_escena}(?:[^\d]|$)")
+    pat_inicio = re.compile(rf"^0*{num_escena}(?:[\s_.-]|$)")
+
+    extensiones_audio = {".mp3", ".wav", ".m4a", ".aac"}
+
     for c_dir in carpetas_buscar:
         if not c_dir.is_dir():
             continue
-        for n in nombres_probar:
-            f = c_dir / n
-            if f.is_file() and f.stat().st_size > 0:
-                return f
-                
-        # 2. Búsqueda insensible a tildes y mayúsculas
+
         try:
-            for archivo in c_dir.iterdir():
-                if archivo.is_file() and archivo.suffix.lower() in [".mp3", ".wav", ".m4a", ".aac"]:
-                    nombre_norm = limpiar_texto_busqueda(archivo.stem)
-                    # Patrones como: 'escena 1', 'narracion escena 1', 'audio 1', 'escena-1', '1'
-                    patrones = [
-                        f"escena {idx}",
-                        f"escena-{idx}",
-                        f"escena_{idx}",
-                        f"audio {idx}",
-                        f"audio-{idx}",
-                        f"narracion escena {idx}",
-                        f"narracion {idx}",
-                        f" {idx}",
-                        f"-{idx}"
-                    ]
-                    if any(p in nombre_norm for p in patrones):
-                        return archivo
-                    if nombre_norm == str(idx):
-                        return archivo
+            archivos = sorted(
+                [a for a in c_dir.iterdir() if a.is_file() and a.suffix.lower() in extensiones_audio and a.stat().st_size > 0],
+                key=lambda p: p.name.lower()
+            )
         except Exception:
-            pass
-            
+            continue
+
+        if not archivos:
+            continue
+
+        # Separar narraciones propias del usuario vs archivos autogenerados 'audio-N-...'
+        propios = []
+        autogenerados = []
+        for archivo in archivos:
+            norm = limpiar_texto_busqueda(archivo.stem).strip()
+            # Descartar audios basura ligados a videos finales
+            if "- final" in norm or "_final" in norm or "video-final" in norm:
+                continue
+            if re.match(r"^audio-\d+-", norm):
+                autogenerados.append((archivo, norm))
+            else:
+                propios.append((archivo, norm))
+
+        # Evaluar primero narraciones propias del usuario, luego autogenerados
+        for grupo in (propios, autogenerados):
+            # Prioridad 1: mismo nombre base que el video (ej. Aladdin-Escena-1-Derrumbe-Gancho.mp3)
+            if stem_v_norm:
+                for archivo, norm in grupo:
+                    if norm == stem_v_norm:
+                        return archivo
+
+            # Prioridad 2: contiene explícitamente 'escena N' / 'Escena-N' / 'escena_N'
+            for archivo, norm in grupo:
+                if pat_escena.search(norm):
+                    return archivo
+
+            # Prioridad 3: contiene 'narracion N' o 'audio N'
+            for archivo, norm in grupo:
+                if pat_audio.search(norm):
+                    return archivo
+
+            # Prioridad 4: es exactamente 'N' o comienza con 'N-' / 'N '
+            for archivo, norm in grupo:
+                if norm == str(num_escena) or pat_inicio.match(norm):
+                    return archivo
+
     return None
 
 
@@ -471,58 +561,72 @@ def buscar_video_existente_escena(carpeta_trabajo: Path, idx: int, nombre_video:
     """
     Busca de forma inteligente el archivo de video para la escena.
     Soporta nombres exactos y nombres flexibles con palabras antes o después:
+      - 'Aladdin-Escena-1-Derrumbe-Gancho.mp4'
       - 'blancanieves-Escena-2-el castillo.mp4'
       - 'Escena-2.mp4', 'escena 2.mp4', 'escena_2.mp4'
-      - 'v17-escena-2.mp4'
-      - '2.mp4'
+      - '1-rojo-.mp4', '2.mp4'
+    Nunca retorna videos finales ni compilados.
     """
     carpetas_buscar = [
         carpeta_trabajo / "escenas",
         carpeta_trabajo
     ]
-    
-    # 1. Probar ruta exacta si se pasó nombre_video
-    if nombre_video:
+    nombre_proyecto = carpeta_trabajo.name
+
+    # 1. Probar ruta exacta si se pasó nombre_video (y no es un video final)
+    if nombre_video and not es_video_final_o_ignorable(nombre_video, nombre_proyecto):
         for c in carpetas_buscar:
             f = c / nombre_video
             if f.is_file() and f.stat().st_size > 0:
                 return f
 
     # 2. Extraer número de escena esperado
-    num_esperado = idx
-    if nombre_video:
-        m_num = re.search(r"(?:escena|esena|scene)[\s_-]*(\d+)", nombre_video, re.IGNORECASE)
-        if m_num:
-            num_esperado = int(m_num.group(1))
-        else:
-            m_dig = re.search(r"(\d+)", nombre_video)
-            if m_dig:
-                num_esperado = int(m_dig.group(1))
+    num_esperado = extraer_numero_escena(nombre_video) if nombre_video else None
+    if num_esperado is None:
+        num_esperado = idx
 
-    patron_escena = re.compile(rf"(?:^|[^\d])(?:escena|esena|scene)[\s_-]*0*{num_esperado}(?:[^\d]|$)", re.IGNORECASE)
-    patron_numero = re.compile(rf"(?:^|[^\d])0*{num_esperado}(?:[^\d]|$)", re.IGNORECASE)
+    pat_estandar = re.compile(rf"^(?:escena|esena|scene)[\s_-]*0*{num_esperado}$")
+    pat_escena = re.compile(rf"(?:^|[^a-z0-9])(?:escena|esena|scene)[\s_-]*0*{num_esperado}(?:[^\d]|$)")
+    pat_inicio = re.compile(rf"^0*{num_esperado}(?:[\s_.-]|$)")
 
     for c in carpetas_buscar:
         if not c.is_dir():
             continue
         try:
-            archivos = [f for f in c.iterdir() if f.is_file() and f.suffix.lower() == ".mp4"]
+            archivos = sorted(
+                [
+                    f for f in c.iterdir()
+                    if f.is_file()
+                    and f.suffix.lower() == ".mp4"
+                    and f.stat().st_size > 0
+                    and not es_video_final_o_ignorable(f.name, nombre_proyecto)
+                ],
+                key=lambda p: p.name.lower()
+            )
         except Exception:
             continue
-        
-        # Primero buscar coincidencia con palabra 'escena' + número
+
+        if not archivos:
+            continue
+
+        # Prioridad 1: nombre estándar limpio ('escena-2.mp4', 'Escena 2.mp4', 'esena 2.mp4')
         for f in archivos:
-            if f.name.startswith("final_") or f.name.startswith("compilacion_") or "salida" in f.name.lower():
-                continue
-            if patron_escena.search(f.name):
+            norm = limpiar_texto_busqueda(f.stem).strip()
+            if pat_estandar.match(norm):
                 return f
 
-        # Segundo buscar coincidencia de número aislado si no se encontró con 'escena'
+        # Prioridad 2: cualquier archivo con 'Escena-N' en cualquier parte ('Aladdin-Escena-2-Lampara.mp4')
         for f in archivos:
-            if f.name.startswith("final_") or f.name.startswith("compilacion_") or "salida" in f.name.lower():
-                continue
-            if patron_numero.search(f.name):
+            norm = limpiar_texto_busqueda(f.stem).strip()
+            if pat_escena.search(norm):
                 return f
+
+        # Prioridad 3: solo dentro de 'escenas/', archivo que empiece por el número ('2.mp4', '2-azul.mp4')
+        if c.name.lower() == "escenas":
+            for f in archivos:
+                norm = limpiar_texto_busqueda(f.stem).strip()
+                if pat_inicio.match(norm):
+                    return f
 
     return None
 
