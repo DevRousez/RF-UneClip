@@ -1133,6 +1133,9 @@ if (btnAdjuntarMusica && inputArchivoMusica) {
         method: "POST",
         body: formData
       });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} (asegúrate de haber reiniciado iniciar_editor.bat)`);
+      }
       const data = await res.json();
       if (data.ok) {
         if (datosProyecto) {
@@ -1156,8 +1159,9 @@ if (btnAdjuntarMusica && inputArchivoMusica) {
         mostrarNotificacion("Error al subir música: " + data.error, "error");
       }
     } catch (err) {
+      console.error("Error subiendo música:", err);
       if (textoMusicaFondo) textoMusicaFondo.textContent = textoPrevio;
-      mostrarNotificacion("Error de conexión al subir música", "error");
+      mostrarNotificacion("Error al subir música: " + (err.message || "Sin conexión con el servidor"), "error");
     } finally {
       if (btnAdjuntarMusica) btnAdjuntarMusica.style.pointerEvents = "auto";
       inputArchivoMusica.value = "";

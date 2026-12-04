@@ -20,8 +20,8 @@ import webbrowser
 import re
 import subprocess
 from pathlib import Path
-from http.server import HTTPServer, SimpleHTTPRequestHandler
-from typing import Dict, Any, List
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+from typing import Dict, Any, List, Optional
 
 # Importar funciones del motor central de video
 import video_editor
@@ -646,7 +646,9 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             return
 
         cuerpo_bytes = self.rfile.read(longitud)
-        boundary = content_type.split("boundary=")[-1].encode("utf-8")
+        boundary_raw = content_type.split("boundary=")[-1].strip()
+        boundary_str = boundary_raw.split(";")[0].strip().strip('"')
+        boundary = boundary_str.encode("utf-8")
         partes = cuerpo_bytes.split(b"--" + boundary)
 
         parametros = {}
@@ -656,14 +658,16 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             if b'Content-Disposition: form-data;' in parte:
                 lineas = parte.split(b"\r\n\r\n", 1)
                 cabecera = lineas[0].decode("utf-8", errors="ignore")
-                contenido = lineas[1].rstrip(b"\r\n") if len(lineas) > 1 else b""
+                contenido = lineas[1] if len(lineas) > 1 else b""
+                if contenido.endswith(b"\r\n"):
+                    contenido = contenido[:-2]
 
                 if 'name="canal"' in cabecera:
-                    parametros["canal"] = contenido.decode("utf-8").strip()
+                    parametros["canal"] = contenido.decode("utf-8", errors="ignore").strip()
                 elif 'name="proyecto"' in cabecera:
-                    parametros["proyecto"] = contenido.decode("utf-8").strip()
+                    parametros["proyecto"] = contenido.decode("utf-8", errors="ignore").strip()
                 elif 'name="nombre_destino"' in cabecera:
-                    parametros["nombre_destino"] = contenido.decode("utf-8").strip()
+                    parametros["nombre_destino"] = contenido.decode("utf-8", errors="ignore").strip()
                 elif 'name="archivo"' in cabecera:
                     archivo_bytes = contenido
 
@@ -671,9 +675,14 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
         proyecto = parametros.get("proyecto")
         nombre = parametros.get("nombre_destino")
 
-        if not canal or not proyecto or not nombre or not archivo_bytes:
+        if not canal or not proyecto or not nombre or archivo_bytes is None or len(archivo_bytes) == 0:
             self.responder_json({"ok": False, "error": "Datos incompletos en la subida"})
             return
+
+        # Sanitizar nombre de archivo para evitar caracteres inválidos en Windows
+        nombre = re.sub(r'[<>:"/\\|?*]', "_", Path(nombre).name).strip()
+        if not nombre:
+            nombre = "archivo_subido.mp3" if subcarpeta in ("musica", "narracion") else "escena.mp4"
 
         carpeta_canal = video_editor.obtener_ruta_canal(canal)
         carpeta_destino = carpeta_canal / proyecto / subcarpeta
@@ -840,10 +849,10 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
 
 def iniciar_servidor():
     """Inicia el servidor local y abre la ventana en el navegador."""
-    servidor = HTTPServer(("127.0.0.1", PUERTO), VideoEditorHandler)
+    servidor = ThreadingHTTPServer(("127.0.0.1", PUERTO), VideoEditorHandler)
     url = f"http://127.0.0.1:{PUERTO}"
     print("=" * 70)
-    print("🌟 INTERFAZ GRÁFICA DE EDICIÓN DE VIDEOS INICIADA (v3.6 - Streaming Activo)")
+    print("🌟 INTERFAZ GRÁFICA DE EDICIÓN DE VIDEOS INICIADA (v4.3 - Multihilo + Música Continua)")
     print(f"👉 Abre en tu navegador: {url}")
     print("=" * 70)
     
