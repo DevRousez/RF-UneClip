@@ -69,6 +69,11 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             self.responder_json(self.obtener_canales())
             return
 
+        # 1b. API: Versión del servidor
+        if path == "/api/version":
+            self.responder_json({"version": "4.3", "musica_continua": True})
+            return
+
         # 2. API: Cargar datos de un proyecto
         if path == "/api/proyecto":
             params = urllib.parse.parse_qs(url.query)
