@@ -723,14 +723,15 @@ def procesar_audios_escenas(
             print(f"   ✓ [Escena {idx}] Usando audio incorporado existente: {audio_existente.name} (en {audio_existente.parent.name}/)")
             rutas_audio.append(audio_existente)
         else:
-            if not texto:
-                print(f"   [Escena {idx}] Sin texto de voz ni audio previo. Se usará silencio.")
-                generar_voz("...", voz, archivo_defecto)
+            tiene_palabras = bool(texto and re.search(r"[a-zA-Z0-9áéíóúÁÉÍÓÚñÑüÜ]", texto))
+            if not tiene_palabras:
+                print(f"   ✓ [Escena {idx}] Sin texto de voz ni audio previo -> se omite narración en esta escena.")
+                rutas_audio.append(None)
             else:
                 origen_msg = " (Modo TTS solicitado por el usuario)" if usar_tts else ""
                 print(f"   [Escena {idx}] Generando voz TTS con edge-tts{origen_msg}: \"{texto}\" -> {archivo_defecto.name}")
                 generar_voz(texto, voz, archivo_defecto)
-            rutas_audio.append(archivo_defecto)
+                rutas_audio.append(archivo_defecto)
 
     return rutas_audio
 
