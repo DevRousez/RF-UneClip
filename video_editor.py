@@ -631,6 +631,48 @@ def buscar_video_existente_escena(carpeta_trabajo: Path, idx: int, nombre_video:
     return None
 
 
+def buscar_musica_proyecto(carpeta_trabajo: Path, nombre_especificado: Optional[str] = None) -> Optional[Path]:
+    """
+    Busca la pista de música / canción continua global para todo el video.
+    - Si nombre_especificado == "": el usuario desactivó/quitó la música explícitamente -> retorna None.
+    - Si nombre_especificado tiene valor: busca ese archivo en 'musica/', raíz o ruta directa.
+    - Si nombre_especificado is None: busca automáticamente el primer archivo de audio dentro de 'musica/'.
+    """
+    if nombre_especificado is not None and str(nombre_especificado).strip() == "":
+        return None
+
+    extensiones_audio = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}
+    carpeta_musica = carpeta_trabajo / "musica"
+
+    if nombre_especificado:
+        p_directa = Path(nombre_especificado)
+        if p_directa.is_file() and p_directa.stat().st_size > 0:
+            return p_directa
+        nombre_base = p_directa.name
+        for base in [carpeta_musica, carpeta_trabajo]:
+            cand = base / nombre_base
+            if cand.is_file() and cand.stat().st_size > 0:
+                return cand
+        return None
+
+    # Autodetección solo si existe carpeta 'musica/' con algún archivo de audio
+    if carpeta_musica.is_dir():
+        try:
+            archivos = sorted(
+                [
+                    f for f in carpeta_musica.iterdir()
+                    if f.is_file() and f.suffix.lower() in extensiones_audio and f.stat().st_size > 0
+                ],
+                key=lambda p: p.name.lower()
+            )
+            if archivos:
+                return archivos[0]
+        except Exception:
+            pass
+
+    return None
+
+
 def procesar_audios_escenas(
     escenas: List[Dict[str, Any]],
     carpeta_trabajo: Path,
@@ -858,6 +900,7 @@ def procesar_escena(
     # Construcción de la mezcla de audio profesional
     tiene_narracion_valida = (ruta_a is not None and Path(ruta_a).is_file() and volumen_voz > 0.0)
     video_con_sonido = (tiene_audio_orig and volumen_video > 0.0)
+    dur_escena = max(0.1, float(detalle.get("duracion_video", 5.0)) + float(ext))
     
     # Caso 1: Silenciar el video original por completo (solo se escucha la narración limpia)
     if volumen_video <= 0.0:
@@ -866,7 +909,7 @@ def procesar_escena(
             filter_complex = f"[0:v]{v_filter_str}[outv];[1:a]volume={volumen_voz:.2f},aresample=44100,aformat=channel_layouts=stereo[outa]"
         else:
             inputs = ["-i", str(ruta_v)]
-            filter_complex = f"[0:v]{v_filter_str}[outv];anullsrc=channel_layout=stereo:sample_rate=44100[outa]"
+            filter_complex = f"[0:v]{v_filter_str}[outv];anullsrc=channel_layout=stereo:sample_rate=44100:d={dur_escena:.3f}[outa]"
             
     # Caso 2: Narración desactivada (solo se escucha el video original al volumen indicado)
     elif not tiene_narracion_valida:
@@ -874,7 +917,7 @@ def procesar_escena(
         if video_con_sonido:
             filter_complex = f"[0:v]{v_filter_str}[outv];[0:a]volume={volumen_video:.2f},aresample=44100,aformat=channel_layouts=stereo[outa]"
         else:
-            filter_complex = f"[0:v]{v_filter_str}[outv];anullsrc=channel_layout=stereo:sample_rate=44100[outa]"
+            filter_complex = f"[0:v]{v_filter_str}[outv];anullsrc=channel_layout=stereo:sample_rate=44100:d={dur_escena:.3f}[outa]"
             
     # Caso 3: Mezcla de ambos audios (Narración + Video Original de fondo)
     else:
@@ -918,22 +961,40 @@ def ensamblar_video_final(
     rutas_escenas_procesadas: List[Path],
     ruta_video_final: Path,
     transicion: str = "fade",
-    duracion_transicion: float = 0.5
+    duracion_transicion: float = 0.5,
+    ruta_musica: Optional[Path] = None,
+    volumen_musica: float = 0.35,
+    fade_out_musica: float = 1.5
 ):
     """
     Une todas las escenas procesadas en un único archivo final con las especificaciones
-    requeridas (H.264, AAC 128k, +faststart, 720x1280, 24 fps).
-    Soporta transiciones de fundido cruzado / disolver (xfade para video y acrossfade para audio)
-    con duración personalizable (ej. 0.5s) o corte directo sin efecto.
+    requeridas (H.264, AAC 128k, +faststart, 24 fps).
+    Soporta:
+      - Transiciones de fundido cruzado / disolver (xfade para video y acrossfade para audio)
+      - Pista de música / canción continua para todo el video: se recorta automáticamente
+        a la duración exacta del video ensamblado (o hace loop si es más corta) con suave
+        fade-out final y se mezcla con el audio de las escenas sin perder volumen (normalize=0).
     """
     ruta_video_final.parent.mkdir(parents=True, exist_ok=True)
     n = len(rutas_escenas_procesadas)
     if n == 0:
         raise ValueError("No hay escenas para ensamblar.")
 
+    usar_musica = (
+        ruta_musica is not None
+        and Path(ruta_musica).is_file()
+        and float(volumen_musica) > 0.0
+    )
+
     inputs = []
-    for idx, p in enumerate(rutas_escenas_procesadas):
+    for p in rutas_escenas_procesadas:
         inputs.extend(["-i", str(p)])
+
+    # Medir duración real de cada clip (necesario tanto para xfade como para recortar la música exactamente)
+    duraciones = []
+    for p in rutas_escenas_procesadas:
+        info = obtener_info_media(p)
+        duraciones.append(max(0.4, float(info.get("duracion", 5.0))))
 
     es_corte = (
         n <= 1 or
@@ -941,17 +1002,17 @@ def ensamblar_video_final(
         duracion_transicion <= 0
     )
 
+    etiqueta_audio_escenas = "a_esc" if usar_musica else "a"
+
     if es_corte:
-        filter_concat_in = "".join(f"[{i}:v][{i}:a]" for i in range(n))
-        filter_complex = f"{filter_concat_in}concat=n={n}:v=1:a=1[v][a]"
+        dur_total_video = sum(duraciones)
+        if n == 1:
+            filter_base = f"[0:v]copy[v];[0:a]acopy[{etiqueta_audio_escenas}]"
+        else:
+            filter_concat_in = "".join(f"[{i}:v][{i}:a]" for i in range(n))
+            filter_base = f"{filter_concat_in}concat=n={n}:v=1:a=1[v][{etiqueta_audio_escenas}]"
         modo_txt = "Corte directo (concat)"
     else:
-        # Medir duración real de cada clip para calcular los offsets de xfade
-        duraciones = []
-        for p in rutas_escenas_procesadas:
-            info = obtener_info_media(p)
-            duraciones.append(max(0.4, float(info.get("duracion", 5.0))))
-
         dur = float(duracion_transicion)
         dur_max_permitida = min(duraciones) * 0.45
         if dur > dur_max_permitida:
@@ -967,14 +1028,14 @@ def ensamblar_video_final(
         offset = duraciones[0] - dur
         dur_acumulada = duraciones[0] + duraciones[1] - dur
         v_prev = "v" if n == 2 else "v1"
-        a_prev = "a" if n == 2 else "a1"
+        a_prev = etiqueta_audio_escenas if n == 2 else "a1"
 
         v_filters.append(f"[0:v][1:v]xfade=transition={tipo_xfade}:duration={dur:.3f}:offset={offset:.3f}[{v_prev}]")
         a_filters.append(f"[0:a][1:a]acrossfade=d={dur:.3f}[{a_prev}]")
 
         for i in range(2, n):
             v_curr = "v" if i == n - 1 else f"v{i}"
-            a_curr = "a" if i == n - 1 else f"a{i}"
+            a_curr = etiqueta_audio_escenas if i == n - 1 else f"a{i}"
             offset = dur_acumulada - dur
             dur_acumulada += duraciones[i] - dur
             v_filters.append(f"[{v_prev}][{i}:v]xfade=transition={tipo_xfade}:duration={dur:.3f}:offset={offset:.3f}[{v_curr}]")
@@ -982,7 +1043,37 @@ def ensamblar_video_final(
             v_prev = v_curr
             a_prev = a_curr
 
-        filter_complex = ";".join(v_filters + a_filters)
+        dur_total_video = max(0.5, dur_acumulada)
+        filter_base = ";".join(v_filters + a_filters)
+
+    def _construir_filtro_musica(dur_objetivo: float) -> str:
+        idx_m = n
+        cadena = [
+            f"atrim=0:{dur_objetivo:.3f}",
+            "asetpts=PTS-STARTPTS",
+            "aresample=44100",
+            "aformat=channel_layouts=stereo",
+            f"volume={float(volumen_musica):.2f}"
+        ]
+        # Fade-out suave al final para no cortar bruscamente la canción
+        if fade_out_musica > 0 and dur_objetivo > 2.5:
+            d_fade = min(float(fade_out_musica), dur_objetivo * 0.2)
+            st_fade = max(0.0, dur_objetivo - d_fade)
+            cadena.append(f"afade=t=out:st={st_fade:.3f}:d={d_fade:.3f}")
+        filtro_m = ",".join(cadena)
+        return (
+            f"[{idx_m}:a]{filtro_m}[mus];"
+            f"[{etiqueta_audio_escenas}][mus]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]"
+        )
+
+    if usar_musica:
+        # -stream_loop -1 asegura que si el video es más largo que la canción, esta se repita;
+        # si la canción es más larga (ej. 3 min vs 100s), atrim + duration=first la recortan exactamente al video.
+        inputs.extend(["-stream_loop", "-1", "-i", str(ruta_musica)])
+        filter_complex = f"{filter_base};{_construir_filtro_musica(dur_total_video)}"
+        print(f"   🎵 Música continua: '{Path(ruta_musica).name}' al {int(volumen_musica*100)}% (ajustada a {dur_total_video:.1f}s)")
+    else:
+        filter_complex = filter_base
 
     print(f"   🎬 Uniendo {n} escenas con: {modo_txt}...")
 
@@ -1008,7 +1099,11 @@ def ensamblar_video_final(
         if not es_corte:
             print(f"⚠️ Advertencia con xfade ({res.stderr[-200:].strip()}), reintentando automáticamente con corte directo...")
             filter_concat_in = "".join(f"[{i}:v][{i}:a]" for i in range(n))
-            filter_complex_fb = f"{filter_concat_in}concat=n={n}:v=1:a=1[v][a]"
+            base_fb = f"{filter_concat_in}concat=n={n}:v=1:a=1[v][{etiqueta_audio_escenas}]"
+            if usar_musica:
+                filter_complex_fb = f"{base_fb};{_construir_filtro_musica(sum(duraciones))}"
+            else:
+                filter_complex_fb = base_fb
             cmd_fb = [
                 "ffmpeg", "-y", *inputs,
                 "-filter_complex", filter_complex_fb,
@@ -1300,7 +1395,9 @@ def ejecutar_edicion(
     ruta_fuente: Optional[str] = None,
     formato: str = "9:16",
     transicion: Optional[str] = None,
-    duracion_transicion: Optional[float] = None
+    duracion_transicion: Optional[float] = None,
+    musica_fondo: Optional[str] = None,
+    volumen_musica: Optional[float] = None
 ):
     """Ejecuta el pipeline completo de automatización de video."""
     carpeta = Path(carpeta).resolve()
@@ -1319,6 +1416,10 @@ def ejecutar_edicion(
     tipo_transicion = transicion if transicion is not None else datos_guion.get("transicion", "fade")
     dur_transicion = duracion_transicion if duracion_transicion is not None else float(datos_guion.get("duracion_transicion", 0.5))
     
+    musica_cfg = musica_fondo if musica_fondo is not None else datos_guion.get("musica_fondo")
+    ruta_musica = buscar_musica_proyecto(carpeta, musica_cfg)
+    vol_musica = float(volumen_musica) if volumen_musica is not None else float(datos_guion.get("volumen_musica", 0.35))
+    
     # Filtrar solo las escenas marcadas como activas
     todas_escenas = datos_guion.get("escenas", [])
     escenas = [e for e in todas_escenas if e.get("activa", True) is not False]
@@ -1335,6 +1436,8 @@ def ejecutar_edicion(
     else:
         print(f"🗣️  Voz seleccionada: {voz} (Volumen: {int(volumen_voz*100)}%)")
     print(f"🔊 Audio ambiente video original: {int(volumen_video*100)}% {'(Silenciado)' if volumen_video <= 0 else ''}")
+    if ruta_musica and vol_musica > 0:
+        print(f"🎵 Música de fondo continua: {ruta_musica.name} (Volumen: {int(vol_musica*100)}%)")
     print(f"📝 Escenas a procesar: {len(escenas)}")
     print("=" * 70)
     
@@ -1389,7 +1492,9 @@ def ejecutar_edicion(
             rutas_escenas_procesadas=rutas_procesadas,
             ruta_video_final=ruta_salida,
             transicion=tipo_transicion,
-            duracion_transicion=dur_transicion
+            duracion_transicion=dur_transicion,
+            ruta_musica=ruta_musica,
+            volumen_musica=vol_musica
         )
         
         # También crear una copia o enlace en carpeta / 'salida' / 'video-final.mp4' para compatibilidad

@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>RF-UneClip ( AKDYA )</title>
-    <link rel="stylesheet" href="styles.css?v=4.1" />
+    <link rel="stylesheet" href="styles.css?v=4.2" />
   </head>
   <body>
     <!-- Encabezado Superior -->
@@ -241,6 +241,30 @@
                   <option value="0">0% (Silenciada)</option>
                 </select>
               </div>
+
+              <div class="config-item music-config-item" title="Canción MP3 continua a lo largo de todas las escenas. Se recorta automáticamente a la duración exacta del video.">
+                <label>🎵 Música (Todo el video):</label>
+                <div class="music-picker-group">
+                  <button type="button" id="btnAdjuntarMusica" class="btn btn-secondary btn-music-picker">
+                    🎵 <span id="textoMusicaFondo">Adjuntar MP3</span>
+                  </button>
+                  <button type="button" id="btnQuitarMusica" class="btn btn-secondary btn-music-remove" style="display: none;" title="Quitar canción de fondo">✖</button>
+                </div>
+                <select
+                  id="selectVolumenMusica"
+                  class="form-control"
+                  style="width: auto; padding: 4px 6px"
+                  title="Volumen de la canción continua de fondo"
+                >
+                  <option value="1.0">100% (Principal)</option>
+                  <option value="0.70">70% (Alta)</option>
+                  <option value="0.50">50% (Media)</option>
+                  <option value="0.35" selected>35% (Fondo)</option>
+                  <option value="0.20">20% (Suave)</option>
+                  <option value="0.10">10% (Muy suave)</option>
+                  <option value="0">0% (Apagada)</option>
+                </select>
+              </div>
             </div>
           </div>
         </div>
@@ -257,6 +281,7 @@
                 style="display: none; width: 100%; height: 100%; object-fit: cover;"
               ></video>
               <audio id="audioPreview" style="display: none;"></audio>
+              <audio id="musicaPreview" loop style="display: none;"></audio>
               <div id="screenPlaceholder" class="screen-placeholder">
                 <img src="assets/logo.png" alt="AKDYA Logo" style="max-width: 95px; max-height: 75px; object-fit: contain; margin-bottom: 12px; filter: drop-shadow(0 4px 14px rgba(0,0,0,0.7)); opacity: 0.95;" />
                 <div style="font-weight: 700; color: #fff; font-size: 14px;">AKDYA Video Studio</div>
@@ -330,6 +355,14 @@
               <div class="track-label">📝 Texto</div>
               <div class="track-content" id="pistaTexto">
                 <!-- Clips de texto -->
+              </div>
+            </div>
+
+            <!-- Pista 4: Música Continua (Todo el video) -->
+            <div class="track-row">
+              <div class="track-label">🎵 Música</div>
+              <div class="track-content" id="pistaMusica">
+                <!-- Clip continuo de música -->
               </div>
             </div>
           </div>
@@ -618,10 +651,16 @@
       accept="audio/*"
       style="display: none"
     />
+    <input
+      type="file"
+      id="inputArchivoMusica"
+      accept="audio/*"
+      style="display: none"
+    />
 
     <!-- Contenedor de notificaciones flotantes (Toast) -->
     <div class="toast-container" id="toastContainer"></div>
 
-    <script src="app.js?v=4.1"></script>
+    <script src="app.js?v=4.2"></script>
   </body>
 </html>

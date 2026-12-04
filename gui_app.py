@@ -130,6 +130,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
                     carpeta_canal / proyecto / "escenas" / nombre_archivo,
                     carpeta_canal / proyecto / "narracion" / nombre_archivo,
                     carpeta_canal / proyecto / "audios" / nombre_archivo,
+                    carpeta_canal / proyecto / "musica" / nombre_archivo,
                     carpeta_canal / proyecto / "salida" / nombre_archivo,
                 ]
                 for r in posibles_rutas:
@@ -231,6 +232,31 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             self.procesar_subida_archivo(longitud, subcarpeta="narracion")
             return
 
+        # 3c. API: Subir canción / música de fondo global (para todo el video)
+        if path == "/api/subir_musica":
+            self.procesar_subida_archivo(longitud, subcarpeta="musica")
+            return
+
+        # 3d. API: Quitar canción / música de fondo global
+        if path == "/api/quitar_musica":
+            cuerpo = json.loads(self.rfile.read(longitud).decode("utf-8"))
+            canal = cuerpo.get("canal")
+            proyecto = cuerpo.get("proyecto")
+            carpeta_canal = video_editor.obtener_ruta_canal(canal)
+            ruta_guion = carpeta_canal / proyecto / "guion.json"
+            try:
+                guion = {}
+                if ruta_guion.exists():
+                    with open(ruta_guion, "r", encoding="utf-8") as f:
+                        guion = json.load(f)
+                guion["musica_fondo"] = ""
+                with open(ruta_guion, "w", encoding="utf-8") as f:
+                    json.dump(guion, f, indent=2, ensure_ascii=False)
+                self.responder_json({"ok": True})
+            except Exception as e:
+                self.responder_json({"ok": False, "error": str(e)})
+            return
+
         # 4. API: Comenzar edición
         if path == "/api/comenzar_edicion":
             cuerpo = json.loads(self.rfile.read(longitud).decode("utf-8"))
@@ -244,6 +270,8 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             formato = cuerpo.get("formato", "9:16")
             transicion = cuerpo.get("transicion", "fade")
             duracion_transicion = float(cuerpo.get("duracion_transicion", 0.5))
+            musica_fondo = cuerpo.get("musica_fondo")
+            volumen_musica = float(cuerpo.get("volumen_musica", 0.35))
 
             if ESTADO_RENDER["en_progreso"]:
                 self.responder_json({"ok": False, "error": "Ya hay una edición en progreso"})
@@ -252,7 +280,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             # Iniciar edición en segundo plano
             hilo = threading.Thread(
                 target=self.ejecutar_edicion_en_segundo_plano,
-                args=(canal, proyecto, voz, sin_texto, sin_voz, volumen_video, volumen_voz, formato, transicion, duracion_transicion)
+                args=(canal, proyecto, voz, sin_texto, sin_voz, volumen_video, volumen_voz, formato, transicion, duracion_transicion, musica_fondo, volumen_musica)
             )
             hilo.daemon = True
             hilo.start()
@@ -587,6 +615,16 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
                 archivos_audio_existentes[idx - 1] = None
                 duraciones_audio[idx - 1] = 0.0
 
+        # Detectar música de fondo global del proyecto (subcarpeta 'musica/')
+        musica_hallada = video_editor.buscar_musica_proyecto(carpeta, guion.get("musica_fondo"))
+        duracion_musica = 0.0
+        if musica_hallada and shutil.which("ffprobe"):
+            try:
+                info_m = video_editor.obtener_info_media(musica_hallada)
+                duracion_musica = float(info_m.get("duracion", 0.0))
+            except Exception:
+                duracion_musica = 0.0
+
         return {
             "canal": canal,
             "proyecto": proyecto,
@@ -595,7 +633,9 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             "archivos_existentes": archivos_existentes,
             "archivos_audio_existentes": archivos_audio_existentes,
             "duraciones_video": duraciones_video,
-            "duraciones_audio": duraciones_audio
+            "duraciones_audio": duraciones_audio,
+            "musica_fondo": musica_hallada.name if musica_hallada else None,
+            "duracion_musica": duracion_musica
         }
 
     def procesar_subida_archivo(self, longitud: int, subcarpeta: str = "escenas"):
@@ -643,11 +683,33 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
         try:
             with open(ruta_guardar, "wb") as f:
                 f.write(archivo_bytes)
-            self.responder_json({"ok": True, "ruta": str(ruta_guardar), "nombre": nombre})
+
+            respuesta = {"ok": True, "ruta": str(ruta_guardar), "nombre": nombre}
+
+            # Si es música de fondo global, actualizar guion.json y devolver duración
+            if subcarpeta == "musica":
+                ruta_guion = carpeta_canal / proyecto / "guion.json"
+                if ruta_guion.exists():
+                    try:
+                        with open(ruta_guion, "r", encoding="utf-8") as fg:
+                            guion = json.load(fg)
+                        guion["musica_fondo"] = nombre
+                        with open(ruta_guion, "w", encoding="utf-8") as fg:
+                            json.dump(guion, fg, indent=2, ensure_ascii=False)
+                    except Exception:
+                        pass
+                if shutil.which("ffprobe"):
+                    try:
+                        info_m = video_editor.obtener_info_media(ruta_guardar)
+                        respuesta["duracion"] = float(info_m.get("duracion", 0.0))
+                    except Exception:
+                        respuesta["duracion"] = 0.0
+
+            self.responder_json(respuesta)
         except Exception as e:
             self.responder_json({"ok": False, "error": str(e)})
 
-    def ejecutar_edicion_en_segundo_plano(self, canal: str, proyecto: str, voz: str, sin_texto: bool, sin_voz: bool = False, volumen_video: float = 0.25, volumen_voz: float = 1.0, formato: str = "9:16", transicion: str = "fade", duracion_transicion: float = 0.5):
+    def ejecutar_edicion_en_segundo_plano(self, canal: str, proyecto: str, voz: str, sin_texto: bool, sin_voz: bool = False, volumen_video: float = 0.25, volumen_voz: float = 1.0, formato: str = "9:16", transicion: str = "fade", duracion_transicion: float = 0.5, musica_fondo: Optional[str] = None, volumen_musica: float = 0.35):
         """Ejecuta el renderizado y actualiza el estado de progreso en vivo."""
         global ESTADO_RENDER
         ESTADO_RENDER["en_progreso"] = True
@@ -691,6 +753,10 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             else:
                 ESTADO_RENDER["logs"].append(f"🔊 Audio original de los videos: {int(volumen_video*100)}%.")
 
+            ruta_musica_detectada = video_editor.buscar_musica_proyecto(carpeta_proyecto, musica_fondo)
+            if ruta_musica_detectada and volumen_musica > 0:
+                ESTADO_RENDER["logs"].append(f"🎵 Canción continua en todo el video: '{ruta_musica_detectada.name}' al {int(volumen_musica*100)}% (se recortará automáticamente a la duración exacta del video).")
+
             ESTADO_RENDER["logs"].append(f"📐 Formato seleccionado: {formato} ({ancho}x{alto}) a 24 fps.")
             if transicion in ("corte", "none", "ninguna", "") or duracion_transicion <= 0:
                 ESTADO_RENDER["logs"].append("⚡ Unión de escenas: Corte directo (sin transición).")
@@ -707,7 +773,9 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
                 volumen_voz=volumen_voz,
                 formato=formato,
                 transicion=transicion,
-                duracion_transicion=duracion_transicion
+                duracion_transicion=duracion_transicion,
+                musica_fondo=musica_fondo,
+                volumen_musica=volumen_musica
             )
 
             nombre_final = f"{carpeta_proyecto.name} - FINAL.mp4"
