@@ -567,6 +567,21 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             numeros_cubiertos.add(num_f)
             guion_modificado = True
 
+        # 2b. Ordenar escenas por su número natural (1, 2, ..., 48) para evitar desfase
+        # cuando los archivos de video se fueron agregando en varios lotes en distinto orden
+        if not guion.get("orden_manual", False) and len(escenas_limpias) > 1:
+            def _clave_orden_escena(par):
+                idx_o, esc = par
+                num_o = video_editor.extraer_numero_escena(str(esc.get("video", "")))
+                return (0, num_o, idx_o) if num_o is not None else (1, 999999, idx_o)
+
+            escenas_ordenadas = [
+                esc for _, esc in sorted(enumerate(escenas_limpias), key=_clave_orden_escena)
+            ]
+            if [e.get("video") for e in escenas_ordenadas] != [e.get("video") for e in escenas_limpias]:
+                escenas_limpias = escenas_ordenadas
+                guion_modificado = True
+
         if len(escenas_limpias) != len(guion["escenas"]) or guion_modificado:
             guion["escenas"] = escenas_limpias
             try:
