@@ -642,16 +642,16 @@ function aplicarEstiloTextoEnVivo() {
     elegante: "Georgia, 'Times New Roman', serif"
   };
   const mapaTamanos = {
-    pequeno: "18px",
-    mediano: "23px",
-    grande: "28px",
-    xl: "34px"
+    pequeno: "14px",
+    mediano: "18px",
+    grande: "22px",
+    xl: "26px"
   };
 
   screenOverlayText.style.fontFamily = mapaFuentes[est.fuente] || mapaFuentes.infantil;
   screenOverlayText.style.color = est.color;
   screenOverlayText.style.fontWeight = est.negrita ? "900" : "400";
-  screenOverlayText.style.fontSize = mapaTamanos[est.tamano] || "28px";
+  screenOverlayText.style.fontSize = mapaTamanos[est.tamano] || "18px";
 
   if (est.usar_fondo) {
     screenOverlayText.style.backgroundColor = hexARgba(est.color_fondo, est.opacidad_fondo);
@@ -669,11 +669,11 @@ function aplicarEstiloTextoEnVivo() {
   }
 
   if (est.posicion === "arriba") {
-    screenOverlayText.style.top = "16%";
+    screenOverlayText.style.top = "12%";
     screenOverlayText.style.transform = "translate(-50%, 0%)";
   } else if (est.posicion === "abajo") {
     screenOverlayText.style.top = "80%";
-    screenOverlayText.style.transform = "translate(-50%, -50%)";
+    screenOverlayText.style.transform = "translate(-50%, -100%)";
   } else {
     screenOverlayText.style.top = "50%";
     screenOverlayText.style.transform = "translate(-50%, -50%)";

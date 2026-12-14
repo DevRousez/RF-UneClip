@@ -919,8 +919,10 @@ def construir_filtro_drawtext(
     estilo_texto: Optional[Dict[str, Any]] = None
 ) -> str:
     """
-    Construye el filtro drawtext de FFmpeg respetando color, fondo con opacidad,
-    negrita, estilo tipográfico, tamaño y posición elegidos por el usuario.
+    Construye filtros drawtext de FFmpeg (uno por línea, cada uno centrado exactamente
+    con x=(w-text_w)/2) respetando color, fondo con opacidad, negrita, estilo tipográfico,
+    tamaño y posición. Calcula automáticamente el salto de línea y márgenes laterales
+    para garantizar que el texto NUNCA se corte por los bordes y coincida con la vista previa.
     """
     import textwrap
 
@@ -943,55 +945,105 @@ def construir_filtro_drawtext(
         ruta_fuente = ruta_fuente_defecto
     fuente_escapada = escapar_ruta_fuente(ruta_fuente)
 
-    # Ajustar ancho de línea para que textos largos no se salgan de la pantalla
-    max_chars = 34 if ancho > alto else (26 if ancho == alto else 20)
-    lineas_envueltas = []
-    for linea in texto_pantalla.strip().splitlines():
-        env = textwrap.wrap(linea, width=max_chars) or [linea]
-        lineas_envueltas.extend(env)
-    texto_final = "\n".join(lineas_envueltas)
-    txt_escapado = escapar_texto_drawtext(texto_final)
+    # Tamaño base proporcional a la dimensión menor (evita letras gigantes en 9:16 vertical)
+    base_dim = min(ancho, alto)
+    mapa_ratio = {
+        "pequeno": 0.052,
+        "mediano": 0.068,
+        "grande":  0.084,
+        "xl":      0.100,
+    }
+    fontsize = max(20, int(round(base_dim * mapa_ratio.get(tamano, 0.068))))
 
-    # Tamaño proporcional a la altura del video
-    if ancho > alto:  # 16:9 horizontal
-        mapa_tam = {"pequeno": "h/18", "mediano": "h/14", "grande": "h/10", "xl": "h/8"}
-    elif ancho == alto:  # 1:1 cuadrado
-        mapa_tam = {"pequeno": "h/20", "mediano": "h/15", "grande": "h/12", "xl": "h/9"}
-    else:  # 9:16 vertical
-        mapa_tam = {"pequeno": "h/24", "mediano": "h/18", "grande": "h/14", "xl": "h/11"}
-    fontsize_expr = mapa_tam.get(tamano, mapa_tam["grande"])
+    texto_limpio = texto_pantalla.strip()
+    letras = [c for c in texto_limpio if c.isalpha()]
+    ratio_mayus = (sum(1 for c in letras if c.isupper()) / len(letras)) if letras else 0.0
 
-    # Posición vertical
-    if posicion == "arriba":
-        y_expr = "h*0.14"
-    elif posicion == "abajo":
-        y_expr = "h*0.76-text_h/2"
-    else:
-        y_expr = "(h-text_h)/2"
-
-    partes = [
-        f"fontfile='{fuente_escapada}'",
-        f"text='{txt_escapado}'",
-        f"fontcolor={color_texto}",
-        f"fontsize={fontsize_expr}",
-        "x=(w-text_w)/2",
-        f"y={y_expr}",
-        "line_spacing=10",
-    ]
-
-    if usar_fondo:
-        partes.append("box=1")
-        partes.append(f"boxcolor={color_fondo}@{opacidad_fondo:.2f}")
-        partes.append("boxborderw=18")
-
+    # Factor real de ancho promedio por carácter (Comic Sans Bold y mayúsculas son más anchas)
+    factor_char = 0.76 if ratio_mayus >= 0.6 else 0.60
+    if fuente_estilo == "infantil":
+        factor_char += 0.06
+    elif fuente_estilo == "impacto":
+        factor_char -= 0.08
+    if negrita:
+        factor_char += 0.04
     if usar_borde:
-        partes.append("bordercolor=black")
-        partes.append("borderw=5" if negrita else "borderw=3")
-        partes.append("shadowcolor=black@0.6")
-        partes.append("shadowx=3")
-        partes.append("shadowy=3")
+        factor_char += 0.04
 
-    return "drawtext=" + ":".join(partes)
+    ancho_util = ancho * 0.82  # Deja 9% de margen limpio a izquierda y derecha
+    max_chars = max(8, int(ancho_util / (fontsize * factor_char)))
+
+    lineas_envueltas = []
+    for parrafo in texto_limpio.splitlines():
+        parrafo = parrafo.strip()
+        if not parrafo:
+            continue
+        env = textwrap.wrap(parrafo, width=max_chars, break_long_words=False, break_on_hyphens=False) or [parrafo]
+        lineas_envueltas.extend(env)
+
+    if not lineas_envueltas:
+        lineas_envueltas = [texto_limpio]
+
+    # Auto-ajuste de seguridad si una palabra/línea larga aún excede el 84% del ancho
+    max_len_linea = max(len(l) for l in lineas_envueltas)
+    ancho_estimado = max_len_linea * fontsize * factor_char
+    if ancho_estimado > ancho * 0.84:
+        fontsize = max(20, int(fontsize * ((ancho * 0.84) / ancho_estimado)))
+
+    # Si hay muchas líneas (> 4), reducir suavemente la fuente y re-envolver para evitar líneas huérfanas
+    if len(lineas_envueltas) > 4:
+        escala_vertical = max(0.76, 4.0 / len(lineas_envueltas))
+        fontsize = max(24, int(round(fontsize * escala_vertical)))
+        max_chars_re = max(10, int(ancho_util / (fontsize * factor_char)))
+        re_lineas = []
+        for parrafo in texto_limpio.splitlines():
+            parrafo = parrafo.strip()
+            if not parrafo:
+                continue
+            env = textwrap.wrap(parrafo, width=max_chars_re, break_long_words=False, break_on_hyphens=False) or [parrafo]
+            re_lineas.extend(env)
+        if re_lineas:
+            lineas_envueltas = re_lineas
+
+    # Espaciado vertical entre líneas y cálculo del bloque completo
+    step_y = int(round(fontsize * (1.42 if usar_fondo else 1.28)))
+    bloque_h = len(lineas_envueltas) * step_y
+
+    if posicion == "arriba":
+        y_inicio = int(round(alto * 0.12))
+    elif posicion == "abajo":
+        y_inicio = max(int(alto * 0.12), int(round(alto * 0.80 - bloque_h)))
+    else:
+        y_inicio = max(int(alto * 0.08), int(round((alto - bloque_h) / 2)))
+
+    borde_w = max(2, int(round(fontsize * (0.08 if negrita else 0.055))))
+    pad_box = max(8, int(round(fontsize * 0.24)))
+
+    filtros_linea = []
+    for i, linea in enumerate(lineas_envueltas):
+        txt_escapado = escapar_texto_drawtext(linea)
+        y_linea = y_inicio + i * step_y
+        partes = [
+            f"fontfile='{fuente_escapada}'",
+            f"text='{txt_escapado}'",
+            f"fontcolor={color_texto}",
+            f"fontsize={fontsize}",
+            "x=(w-text_w)/2",
+            f"y={y_linea}",
+        ]
+        if usar_fondo:
+            partes.append("box=1")
+            partes.append(f"boxcolor={color_fondo}@{opacidad_fondo:.2f}")
+            partes.append(f"boxborderw={pad_box}")
+        if usar_borde:
+            partes.append("bordercolor=black")
+            partes.append(f"borderw={borde_w}")
+            partes.append("shadowcolor=black@0.65")
+            partes.append("shadowx=3")
+            partes.append("shadowy=3")
+        filtros_linea.append("drawtext=" + ":".join(partes))
+
+    return ",".join(filtros_linea)
 
 
 def procesar_escena(
