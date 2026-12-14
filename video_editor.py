@@ -146,6 +146,64 @@ def vincular_ruta_canal(nombre_canal: str, ruta_carpeta: str) -> Path:
 def obtener_directorio_canales_defecto() -> Path:
     return (Path(__file__).parent / "canales").resolve()
 
+EXTENSIONES_VIDEO = {".mp4", ".mov", ".mkv", ".webm"}
+EXTENSIONES_IMAGEN = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
+EXTENSIONES_MEDIA_ESCENA = EXTENSIONES_VIDEO | EXTENSIONES_IMAGEN
+
+
+def es_imagen(ruta_o_nombre: Any) -> bool:
+    """Devuelve True si el archivo corresponde a una imagen soportada."""
+    if not ruta_o_nombre:
+        return False
+    return Path(str(ruta_o_nombre)).suffix.lower() in EXTENSIONES_IMAGEN
+
+
+def es_media_escena(ruta_o_nombre: Any) -> bool:
+    """Devuelve True si el archivo es un video o imagen soportada como escena."""
+    if not ruta_o_nombre:
+        return False
+    return Path(str(ruta_o_nombre)).suffix.lower() in EXTENSIONES_MEDIA_ESCENA
+
+
+def obtener_fuente_por_estilo(estilo: str = "infantil", negrita: bool = True) -> str:
+    """
+    Devuelve la ruta de la fuente TTF en el sistema según el estilo visual y si es negrita.
+    Estilos soportados: 'infantil', 'moderna', 'impacto', 'clasica', 'elegante'.
+    """
+    if sys.platform.startswith("win"):
+        fonts_dir = Path(r"C:\Windows\Fonts")
+        mapa = {
+            "infantil": (
+                ["comicbd.ttf", "arialbd.ttf"],
+                ["comic.ttf", "arial.ttf"]
+            ),
+            "moderna": (
+                ["segoeuib.ttf", "calibrib.ttf", "arialbd.ttf"],
+                ["segoeui.ttf", "calibri.ttf", "arial.ttf"]
+            ),
+            "impacto": (
+                ["impact.ttf", "ariblk.ttf", "arialbd.ttf"],
+                ["impact.ttf", "arialbd.ttf", "arial.ttf"]
+            ),
+            "clasica": (
+                ["arialbd.ttf", "verdanab.ttf"],
+                ["arial.ttf", "verdana.ttf"]
+            ),
+            "elegante": (
+                ["georgiab.ttf", "timesbd.ttf", "arialbd.ttf"],
+                ["georgia.ttf", "times.ttf", "arial.ttf"]
+            ),
+        }
+        bold_list, reg_list = mapa.get(estilo or "infantil", mapa["infantil"])
+        candidatas = bold_list if negrita else reg_list
+        for nombre in candidatas:
+            p = fonts_dir / nombre
+            if p.is_file():
+                return str(p)
+        return obtener_fuente_por_defecto()
+    return obtener_fuente_por_defecto()
+
+
 # Buscar fuentes disponibles según el sistema operativo
 def obtener_fuente_por_defecto() -> str:
     """Detecta una fuente gruesa y legible adecuada para videos infantiles."""
@@ -597,11 +655,11 @@ def buscar_video_existente_escena(carpeta_trabajo: Path, idx: int, nombre_video:
                 [
                     f for f in c.iterdir()
                     if f.is_file()
-                    and f.suffix.lower() == ".mp4"
+                    and f.suffix.lower() in EXTENSIONES_MEDIA_ESCENA
                     and f.stat().st_size > 0
                     and not es_video_final_o_ignorable(f.name, nombre_proyecto)
                 ],
-                key=lambda p: p.name.lower()
+                key=lambda p: (0 if p.suffix.lower() in EXTENSIONES_VIDEO else 1, p.name.lower())
             )
         except Exception:
             continue
@@ -758,33 +816,46 @@ def validar_duraciones(
         ruta_video = buscar_video_existente_escena(carpeta_trabajo, idx, nombre_v)
         if not ruta_video or not ruta_video.is_file():
             raise FileNotFoundError(
-                f"❌ No se encontró el video de la Escena #{idx}: '{nombre_v}'. "
-                f"Asegúrate de que el archivo contenga 'Escena-{idx}' en su nombre (ej: 'blancanieves-Escena-{idx}-...mp4') en '{carpeta_trabajo}' o en '{carpeta_trabajo / 'escenas'}'."
+                f"❌ No se encontró el video o imagen de la Escena #{idx}: '{nombre_v}'. "
+                f"Asegúrate de que el archivo contenga 'Escena-{idx}' en su nombre en '{carpeta_trabajo}' o en '{carpeta_trabajo / 'escenas'}'."
             )
 
-        info_v = obtener_info_media(ruta_video)
-        dur_v = info_v["duracion"]
-        
+        es_img = es_imagen(ruta_video)
+        if es_img:
+            dur_v = max(0.5, float(escena.get("duracion", 5.0)))
+            tiene_audio_orig = False
+        else:
+            info_v = obtener_info_media(ruta_video)
+            dur_v = max(0.2, float(info_v["duracion"]))
+            tiene_audio_orig = bool(info_v["tiene_audio"])
+
+        efecto_escena = str(escena.get("efecto", "none") or "none").strip()
+
         if ruta_audio is not None and Path(ruta_audio).is_file():
             info_a = obtener_info_media(ruta_audio)
             dur_a = info_a["duracion"]
             extension = 0.0
-            
+
             if dur_a > dur_v:
                 extension = dur_a - dur_v
-                print(
-                    f"   ⚠️  [ALERTA en Escena {idx} - {ruta_video.name}]:\n"
-                    f"      La narración ({dur_a:.2f} s) es más larga que la escena ({dur_v:.2f} s).\n"
-                    f"      Diferencia: +{extension:.2f} s.\n"
-                    f"      -> Para NO cortar la voz, se extenderá el último fotograma de la escena."
-                )
+                if es_img:
+                    print(f"   ✓ [Escena {idx} 🖼️ Imagen] Duración ajustada a narración: {dur_a:.2f} s (Efecto: {efecto_escena})")
+                else:
+                    print(
+                        f"   ⚠️  [ALERTA en Escena {idx} - {ruta_video.name}]:\n"
+                        f"      La narración ({dur_a:.2f} s) es más larga que la escena ({dur_v:.2f} s).\n"
+                        f"      Diferencia: +{extension:.2f} s.\n"
+                        f"      -> Para NO cortar la voz, se extenderá el último fotograma de la escena."
+                    )
             else:
-                print(f"   ✓ [Escena {idx}] Video: {dur_v:.2f} s | Voz: {dur_a:.2f} s (Cabe perfectamente)")
+                etq = "🖼️ Imagen" if es_img else "🎬 Video"
+                print(f"   ✓ [Escena {idx} {etq}] Duración: {dur_v:.2f} s | Voz: {dur_a:.2f} s (Efecto: {efecto_escena})")
         else:
             dur_a = 0.0
             extension = 0.0
-            print(f"   ✓ [Escena {idx}] Video: {dur_v:.2f} s (Sin voz en off)")
-            
+            etq = "🖼️ Imagen" if es_img else "🎬 Video"
+            print(f"   ✓ [Escena {idx} {etq}] Duración: {dur_v:.2f} s (Sin voz en off | Efecto: {efecto_escena})")
+
         detalles.append({
             "idx": idx,
             "ruta_video": ruta_video,
@@ -792,12 +863,12 @@ def validar_duraciones(
             "duracion_video": dur_v,
             "duracion_audio": dur_a,
             "extension_necesaria": extension,
-            "tiene_audio_original": info_v["tiene_audio"],
-            "texto_pantalla": escena.get("texto_pantalla", "")
+            "tiene_audio_original": tiene_audio_orig,
+            "texto_pantalla": escena.get("texto_pantalla", ""),
+            "es_imagen": es_img,
+            "efecto": efecto_escena
         })
-        
-    return detalles
-        
+
     return detalles
 
 
@@ -840,6 +911,89 @@ def escapar_ruta_fuente(ruta_fuente: str) -> str:
 # 7. PROCESAMIENTO DE ESCENAS INDIVIDUALES Y ENSAMBLE
 # =============================================================================
 
+def construir_filtro_drawtext(
+    texto_pantalla: str,
+    ruta_fuente_defecto: str,
+    ancho: int,
+    alto: int,
+    estilo_texto: Optional[Dict[str, Any]] = None
+) -> str:
+    """
+    Construye el filtro drawtext de FFmpeg respetando color, fondo con opacidad,
+    negrita, estilo tipográfico, tamaño y posición elegidos por el usuario.
+    """
+    import textwrap
+
+    cfg = estilo_texto or {}
+    color_texto = str(cfg.get("color", "#FFE500") or "#FFE500").strip()
+    usar_fondo = bool(cfg.get("usar_fondo", False))
+    color_fondo = str(cfg.get("color_fondo", "#000000") or "#000000").strip()
+    try:
+        opacidad_fondo = max(0.0, min(1.0, float(cfg.get("opacidad_fondo", 0.75))))
+    except Exception:
+        opacidad_fondo = 0.75
+    negrita = bool(cfg.get("negrita", True))
+    fuente_estilo = str(cfg.get("fuente", "infantil") or "infantil").strip()
+    tamano = str(cfg.get("tamano", "grande") or "grande").strip()
+    posicion = str(cfg.get("posicion", "centro") or "centro").strip()
+    usar_borde = bool(cfg.get("borde", True))
+
+    ruta_fuente = obtener_fuente_por_estilo(fuente_estilo, negrita)
+    if not os.path.isfile(ruta_fuente):
+        ruta_fuente = ruta_fuente_defecto
+    fuente_escapada = escapar_ruta_fuente(ruta_fuente)
+
+    # Ajustar ancho de línea para que textos largos no se salgan de la pantalla
+    max_chars = 34 if ancho > alto else (26 if ancho == alto else 20)
+    lineas_envueltas = []
+    for linea in texto_pantalla.strip().splitlines():
+        env = textwrap.wrap(linea, width=max_chars) or [linea]
+        lineas_envueltas.extend(env)
+    texto_final = "\n".join(lineas_envueltas)
+    txt_escapado = escapar_texto_drawtext(texto_final)
+
+    # Tamaño proporcional a la altura del video
+    if ancho > alto:  # 16:9 horizontal
+        mapa_tam = {"pequeno": "h/18", "mediano": "h/14", "grande": "h/10", "xl": "h/8"}
+    elif ancho == alto:  # 1:1 cuadrado
+        mapa_tam = {"pequeno": "h/20", "mediano": "h/15", "grande": "h/12", "xl": "h/9"}
+    else:  # 9:16 vertical
+        mapa_tam = {"pequeno": "h/24", "mediano": "h/18", "grande": "h/14", "xl": "h/11"}
+    fontsize_expr = mapa_tam.get(tamano, mapa_tam["grande"])
+
+    # Posición vertical
+    if posicion == "arriba":
+        y_expr = "h*0.14"
+    elif posicion == "abajo":
+        y_expr = "h*0.76-text_h/2"
+    else:
+        y_expr = "(h-text_h)/2"
+
+    partes = [
+        f"fontfile='{fuente_escapada}'",
+        f"text='{txt_escapado}'",
+        f"fontcolor={color_texto}",
+        f"fontsize={fontsize_expr}",
+        "x=(w-text_w)/2",
+        f"y={y_expr}",
+        "line_spacing=10",
+    ]
+
+    if usar_fondo:
+        partes.append("box=1")
+        partes.append(f"boxcolor={color_fondo}@{opacidad_fondo:.2f}")
+        partes.append("boxborderw=18")
+
+    if usar_borde:
+        partes.append("bordercolor=black")
+        partes.append("borderw=5" if negrita else "borderw=3")
+        partes.append("shadowcolor=black@0.6")
+        partes.append("shadowx=3")
+        partes.append("shadowy=3")
+
+    return "drawtext=" + ":".join(partes)
+
+
 def procesar_escena(
     detalle: Dict[str, Any],
     ruta_salida_escena: Path,
@@ -848,83 +1002,118 @@ def procesar_escena(
     volumen_video: float = 0.25,
     volumen_voz: float = 1.0,
     ancho: int = ANCHO_DEFECTO,
-    alto: int = ALTO_DEFECTO
+    alto: int = ALTO_DEFECTO,
+    estilo_texto: Optional[Dict[str, Any]] = None
 ):
     """
-    Procesa una única escena:
-    1. Si la narración es más larga, extiende el último frame con tpad.
-    2. Coloca el texto en pantalla llamativo con borde y sombra.
-    3. Mezcla el audio con control total de volumen:
-       - Si volumen_video == 0: silencia el audio original del video por completo.
-       - Si volumen_voz == 0: silencia la narración.
-       - Si ambos > 0: mezcla con 'normalize=0' para que la narración no pierda volumen.
-    4. Garantiza resolución exacta (ancho x alto, ej: 720x1280 o 1280x720) a 24 fps.
+    Procesa una única escena (video MP4 o imagen estática JPG/PNG/WEBP):
+    1. Si es imagen, la convierte a video de la duración deseada (o la de su narración)
+       aplicando efectos de cámara Ken Burns (zoom_in, zoom_out, zoom_in_fast, pan_left, pan_right).
+    2. Si es video y tiene efecto de zoom/paneo, aplica el movimiento suave sobre el video.
+    3. Si la narración es más larga, extiende el último frame con tpad (videos) o alarga el zoompan (imágenes).
+    4. Coloca el texto en pantalla con el estilo personalizado (color, fondo, negrita, fuente, tamaño, posición).
+    5. Mezcla el audio garantizando resolución exacta (ancho x alto) a 24 fps.
     """
     ruta_v = detalle["ruta_video"]
     ruta_a = detalle["ruta_audio"]
-    ext = detalle["extension_necesaria"]
-    tiene_audio_orig = detalle["tiene_audio_original"]
-    texto_pantalla = detalle["texto_pantalla"]
-    
-    # Construcción de la cadena de filtros de video
+    ext = float(detalle.get("extension_necesaria", 0.0))
+    tiene_audio_orig = bool(detalle.get("tiene_audio_original", False))
+    texto_pantalla = detalle.get("texto_pantalla", "")
+    es_img = bool(detalle.get("es_imagen", es_imagen(ruta_v)))
+    efecto = str(detalle.get("efecto", "none") or "none").strip()
+
+    dur_base = max(0.2, float(detalle.get("duracion_video", 5.0)))
+    dur_escena = max(0.5, dur_base + ext)
+
     video_filters = []
-    
-    # 1. Ajuste de escala / resolución base y fps (soporta 9:16 vertical, 16:9 horizontal, 1:1)
-    video_filters.append(f"scale={ancho}:{alto}:force_original_aspect_ratio=decrease,pad={ancho}:{alto}:(ow-iw)/2:(oh-ih)/2,fps={FPS_DEFECTO}")
-    
-    # 2. Extensión de video si el audio es más largo
-    if ext > 0.0:
-        video_filters.append(f"tpad=stop_mode=clone:stop_duration={ext:.3f}")
-        
-    # 3. Filtro drawtext para texto en pantalla llamativo (proporcional al alto)
+    video_input_args = []
+
+    if es_img:
+        total_frames = max(1, int(round(dur_escena * FPS_DEFECTO)))
+        if efecto in ("zoom_in", "zoom_out", "zoom_in_fast", "pan_left", "pan_right"):
+            # Entrada de 1 solo fotograma -> zoompan genera los 'total_frames' fluidos a 24fps (muy rápido)
+            video_input_args = ["-i", str(ruta_v)]
+            w_work = ancho * 2
+            h_work = alto * 2
+            # Llenar el lienzo sin bordes negros para que el zoom/paneo se vea como en CapCut
+            video_filters.append(f"scale={w_work}:{h_work}:force_original_aspect_ratio=increase,crop={w_work}:{h_work},setsar=1")
+            if efecto == "zoom_in":
+                zp = f"zoompan=z='1+0.25*on/{total_frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={total_frames}:s={ancho}x{alto}:fps={FPS_DEFECTO}"
+            elif efecto == "zoom_in_fast":
+                zp = f"zoompan=z='1+0.45*on/{total_frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={total_frames}:s={ancho}x{alto}:fps={FPS_DEFECTO}"
+            elif efecto == "zoom_out":
+                zp = f"zoompan=z='1.25-0.25*on/{total_frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={total_frames}:s={ancho}x{alto}:fps={FPS_DEFECTO}"
+            elif efecto == "pan_right":
+                zp = f"zoompan=z='1.18':x='(iw-iw/zoom)*on/{total_frames}':y='ih/2-(ih/zoom/2)':d={total_frames}:s={ancho}x{alto}:fps={FPS_DEFECTO}"
+            else:  # pan_left
+                zp = f"zoompan=z='1.18':x='(iw-iw/zoom)*(1-on/{total_frames})':y='ih/2-(ih/zoom/2)':d={total_frames}:s={ancho}x{alto}:fps={FPS_DEFECTO}"
+            video_filters.append(zp)
+        else:
+            # Imagen fija sin efecto -> loop directo a 24fps
+            video_input_args = ["-loop", "1", "-framerate", str(FPS_DEFECTO), "-t", f"{dur_escena:.3f}", "-i", str(ruta_v)]
+            video_filters.append(f"scale={ancho}:{alto}:force_original_aspect_ratio=decrease,pad={ancho}:{alto}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={FPS_DEFECTO}")
+    else:
+        video_input_args = ["-i", str(ruta_v)]
+        if efecto in ("zoom_in", "zoom_out", "zoom_in_fast", "pan_left", "pan_right"):
+            # Efecto de cámara suave sobre video
+            video_filters.append(f"scale={ancho}:{alto}:force_original_aspect_ratio=increase,crop={ancho}:{alto},setsar=1,fps={FPS_DEFECTO}")
+            if ext > 0.0:
+                video_filters.append(f"tpad=stop_mode=clone:stop_duration={ext:.3f}")
+            dur_safe = max(0.5, dur_escena)
+            if efecto == "zoom_in":
+                video_filters.append(f"scale=w='trunc(iw*(1+0.20*min(t/{dur_safe:.3f},1))/2)*2':h=-2:eval=frame,crop={ancho}:{alto}")
+            elif efecto == "zoom_in_fast":
+                video_filters.append(f"scale=w='trunc(iw*(1+0.38*min(t/{dur_safe:.3f},1))/2)*2':h=-2:eval=frame,crop={ancho}:{alto}")
+            elif efecto == "zoom_out":
+                video_filters.append(f"scale=w='trunc(iw*(1.20-0.20*min(t/{dur_safe:.3f},1))/2)*2':h=-2:eval=frame,crop={ancho}:{alto}")
+            elif efecto == "pan_right":
+                video_filters.append(f"scale=w='trunc(iw*1.16/2)*2':h=-2,crop={ancho}:{alto}:x='(iw-{ancho})*min(t/{dur_safe:.3f},1)':y='(ih-{alto})/2'")
+            else:  # pan_left
+                video_filters.append(f"scale=w='trunc(iw*1.16/2)*2':h=-2,crop={ancho}:{alto}:x='(iw-{ancho})*(1-min(t/{dur_safe:.3f},1))':y='(ih-{alto})/2'")
+        else:
+            # Video estándar sin efecto de movimiento
+            video_filters.append(f"scale={ancho}:{alto}:force_original_aspect_ratio=decrease,pad={ancho}:{alto}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={FPS_DEFECTO}")
+            if ext > 0.0:
+                video_filters.append(f"tpad=stop_mode=clone:stop_duration={ext:.3f}")
+
+    # 3. Filtro drawtext para texto en pantalla personalizable
     if not sin_texto and texto_pantalla and texto_pantalla.strip():
-        txt_escapado = escapar_texto_drawtext(texto_pantalla.strip())
-        fuente_escapada = escapar_ruta_fuente(ruta_fuente)
-        ratio_fontsize = "h/10" if ancho > alto else ("h/12" if ancho == alto else "h/14")
-        filtro_texto = (
-            f"drawtext=fontfile='{fuente_escapada}':"
-            f"text='{txt_escapado}':"
-            f"fontcolor=#FFE500:"
-            f"fontsize={ratio_fontsize}:"
-            f"bordercolor=black:"
-            f"borderw=6:"
-            f"shadowcolor=black@0.6:"
-            f"shadowx=4:"
-            f"shadowy=4:"
-            f"x=(w-text_w)/2:"
-            f"y=(h-text_h)/2"
+        filtro_texto = construir_filtro_drawtext(
+            texto_pantalla=texto_pantalla,
+            ruta_fuente_defecto=ruta_fuente,
+            ancho=ancho,
+            alto=alto,
+            estilo_texto=estilo_texto
         )
         video_filters.append(filtro_texto)
-        
+
     v_filter_str = ",".join(video_filters)
-    
+
     # Construcción de la mezcla de audio profesional
     tiene_narracion_valida = (ruta_a is not None and Path(ruta_a).is_file() and volumen_voz > 0.0)
-    video_con_sonido = (tiene_audio_orig and volumen_video > 0.0)
-    dur_escena = max(0.1, float(detalle.get("duracion_video", 5.0)) + float(ext))
-    
-    # Caso 1: Silenciar el video original por completo (solo se escucha la narración limpia)
-    if volumen_video <= 0.0:
+    video_con_sonido = ((not es_img) and tiene_audio_orig and volumen_video > 0.0)
+
+    # Caso 1: Silenciar el video original por completo (o si es imagen)
+    if volumen_video <= 0.0 or es_img:
         if tiene_narracion_valida:
-            inputs = ["-i", str(ruta_v), "-i", str(ruta_a)]
-            filter_complex = f"[0:v]{v_filter_str}[outv];[1:a]volume={volumen_voz:.2f},aresample=44100,aformat=channel_layouts=stereo[outa]"
+            inputs = [*video_input_args, "-i", str(ruta_a)]
+            filter_complex = f"[0:v]{v_filter_str}[outv];[1:a]volume={volumen_voz:.2f},aresample=44100,aformat=channel_layouts=stereo,apad=whole_dur={dur_escena:.3f},atrim=0:{dur_escena:.3f}[outa]"
         else:
-            inputs = ["-i", str(ruta_v)]
+            inputs = [*video_input_args]
             filter_complex = f"[0:v]{v_filter_str}[outv];anullsrc=channel_layout=stereo:sample_rate=44100:d={dur_escena:.3f}[outa]"
-            
+
     # Caso 2: Narración desactivada (solo se escucha el video original al volumen indicado)
     elif not tiene_narracion_valida:
-        inputs = ["-i", str(ruta_v)]
+        inputs = [*video_input_args]
         if video_con_sonido:
             filter_complex = f"[0:v]{v_filter_str}[outv];[0:a]volume={volumen_video:.2f},aresample=44100,aformat=channel_layouts=stereo[outa]"
         else:
             filter_complex = f"[0:v]{v_filter_str}[outv];anullsrc=channel_layout=stereo:sample_rate=44100:d={dur_escena:.3f}[outa]"
-            
+
     # Caso 3: Mezcla de ambos audios (Narración + Video Original de fondo)
     else:
-        inputs = ["-i", str(ruta_v), "-i", str(ruta_a)]
+        inputs = [*video_input_args, "-i", str(ruta_a)]
         if video_con_sonido:
-            # normalize=0 es crucial para que amix NO reduzca a la mitad el volumen de la voz
             filter_complex = (
                 f"[0:v]{v_filter_str}[outv];"
                 f"[0:a]volume={volumen_video:.2f},aresample=44100,aformat=channel_layouts=stereo[bg];"
@@ -1020,7 +1209,13 @@ def ensamblar_video_final(
             dur = max(0.1, dur_max_permitida)
             print(f"⚠️ Duración de transición ajustada a {dur:.2f}s para adecuarse a la escena más corta.")
 
-        tipo_xfade = transicion if transicion in ("fade", "dissolve", "fadeblack", "fadewhite", "wipeleft", "wiperight") else "fade"
+        transiciones_validas = (
+            "fade", "dissolve", "fadeblack", "fadewhite",
+            "wipeleft", "wiperight", "slideleft", "slideright",
+            "slideup", "slidedown", "circleopen", "circleclose",
+            "smoothleft", "smoothright", "zoomin"
+        )
+        tipo_xfade = transicion if transicion in transiciones_validas else "fade"
         modo_txt = f"Transición '{tipo_xfade}' con {dur:.2f}s de fundido (xfade + acrossfade)"
 
         v_filters = []
@@ -1178,7 +1373,13 @@ def compilar_videos_terminados(
             dur = max(0.1, dur_max_permitida)
             print(f"⚠️ Duración de transición de compilación ajustada a {dur:.2f}s.")
 
-        tipo_xfade = transicion if transicion in ("fade", "dissolve", "fadeblack", "fadewhite", "wipeleft", "wiperight") else "fade"
+        transiciones_validas = (
+            "fade", "dissolve", "fadeblack", "fadewhite",
+            "wipeleft", "wiperight", "slideleft", "slideright",
+            "slideup", "slidedown", "circleopen", "circleclose",
+            "smoothleft", "smoothright", "zoomin"
+        )
+        tipo_xfade = transicion if transicion in transiciones_validas else "fade"
 
         scale_filters = []
         for idx in range(n):
@@ -1398,7 +1599,8 @@ def ejecutar_edicion(
     transicion: Optional[str] = None,
     duracion_transicion: Optional[float] = None,
     musica_fondo: Optional[str] = None,
-    volumen_musica: Optional[float] = None
+    volumen_musica: Optional[float] = None,
+    estilo_texto: Optional[Dict[str, Any]] = None
 ):
     """Ejecuta el pipeline completo de automatización de video."""
     carpeta = Path(carpeta).resolve()
@@ -1416,6 +1618,7 @@ def ejecutar_edicion(
     ancho, alto = obtener_dimensiones_formato(formato_final)
     tipo_transicion = transicion if transicion is not None else datos_guion.get("transicion", "fade")
     dur_transicion = duracion_transicion if duracion_transicion is not None else float(datos_guion.get("duracion_transicion", 0.5))
+    estilo_texto_final = estilo_texto if estilo_texto is not None else datos_guion.get("estilo_texto")
     
     musica_cfg = musica_fondo if musica_fondo is not None else datos_guion.get("musica_fondo")
     ruta_musica = buscar_musica_proyecto(carpeta, musica_cfg)
@@ -1474,7 +1677,8 @@ def ejecutar_edicion(
                 volumen_video=volumen_video,
                 volumen_voz=0.0 if sin_voz else volumen_voz,
                 ancho=ancho,
-                alto=alto
+                alto=alto,
+                estilo_texto=estilo_texto_final
             )
             print(" [OK]")
             rutas_procesadas.append(salida_temp)

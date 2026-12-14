@@ -39,8 +39,20 @@ const inputDuracionTransicion = document.getElementById("inputDuracionTransicion
 const compiladorTransicion = document.getElementById("compiladorTransicion");
 const compiladorDuracionTransicion = document.getElementById("compiladorDuracionTransicion");
 const videoPreview = document.getElementById("videoPreview");
+const imagePreview = document.getElementById("imagePreview");
 const screenPlaceholder = document.getElementById("screenPlaceholder");
 const screenOverlayText = document.getElementById("screenOverlayText");
+const btnToggleEstiloTexto = document.getElementById("btnToggleEstiloTexto");
+const panelEstiloTexto = document.getElementById("panelEstiloTexto");
+const selectFuenteTexto = document.getElementById("selectFuenteTexto");
+const inputColorTexto = document.getElementById("inputColorTexto");
+const btnNegritaTexto = document.getElementById("btnNegritaTexto");
+const checkBordeTexto = document.getElementById("checkBordeTexto");
+const checkFondoTexto = document.getElementById("checkFondoTexto");
+const inputColorFondoTexto = document.getElementById("inputColorFondoTexto");
+const selectOpacidadFondoTexto = document.getElementById("selectOpacidadFondoTexto");
+const selectTamanoTexto = document.getElementById("selectTamanoTexto");
+const selectPosicionTexto = document.getElementById("selectPosicionTexto");
 const btnPlayPauseVideo = document.getElementById("btnPlayPauseVideo");
 const iconoPlayPause = document.getElementById("iconoPlayPause");
 const textoPlayPause = document.getElementById("textoPlayPause");
@@ -55,6 +67,12 @@ const overlayPlayButton = document.getElementById("overlayPlayButton");
 let modoSecuenciaCompleta = false;
 let indiceSecuenciaActual = 0;
 let listaEscenasSecuencia = [];
+let timerImagenPreview = null;
+let inicioImagenMs = 0;
+let duracionImagenActual = 5.0;
+let transcurridoImagenSeg = 0;
+let imagenReproduciendo = false;
+let callbackFinImagen = null;
 const inputArchivoEscena = document.getElementById("inputArchivoEscena");
 const inputArchivoAudio = document.getElementById("inputArchivoAudio");
 const pistaVideo = document.getElementById("pistaVideo");
@@ -290,6 +308,10 @@ function renderizarProyecto() {
   }
   actualizarUIMusica();
 
+  // Restaurar estilo de texto en pantalla
+  cargarEstiloTextoEnUI(guion.estilo_texto);
+  aplicarEstiloTextoEnVivo();
+
   // 1. Renderizar lista de escenas
   contenedorEscenas.innerHTML = "";
   escenas.forEach((escena, idx) => {
@@ -299,24 +321,48 @@ function renderizarProyecto() {
     card.dataset.index = idx;
 
     const existeVideo = datosProyecto.archivos_existentes && datosProyecto.archivos_existentes[escena.video];
+    const esImg = esEscenaImagen(escena);
     const audioExistente = datosProyecto.archivos_audio_existentes ? (datosProyecto.archivos_audio_existentes[idx] || datosProyecto.archivos_audio_existentes[String(idx)]) : null;
-    const durV = datosProyecto.duraciones_video ? (datosProyecto.duraciones_video[escena.video] || 10) : 10;
-    const durA = datosProyecto.duraciones_audio ? (datosProyecto.duraciones_audio[idx] || datosProyecto.duraciones_audio[String(idx)] || 0) : 0;
+    const durV = esImg
+      ? Math.max(0.5, parseFloat(escena.duracion !== undefined ? escena.duracion : (datosProyecto.duraciones_video?.[escena.video] || 5)))
+      : (datosProyecto.duraciones_video ? (datosProyecto.duraciones_video[escena.video] || 10) : 10);
+    const efectoActual = escena.efecto || "none";
     
     card.innerHTML = `
       <div class="scene-card-header">
-        <div style="display: flex; align-items: center; gap: 8px;">
+        <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
           <input type="checkbox" class="check-escena-activa" data-index="${idx}" ${activa ? "checked" : ""} title="Marcar para incluir en la edición / Desmarcar para excluir">
           <span class="scene-badge">Escena ${idx + 1}</span>
-          <button type="button" class="btn-play-escena" data-index="${idx}" title="Reproducir esta escena en el visor">▶ Ver</button>
+          <span class="scene-type-tag ${esImg ? 'is-img' : 'is-vid'}">${esImg ? '🖼️ Imagen' : '🎬 Video'}</span>
+          <button type="button" class="btn-play-escena" data-index="${idx}" title="Previsualizar esta escena en el visor">▶ Ver</button>
         </div>
         <div style="display: flex; align-items: center; gap: 8px;">
           <div class="scene-file">
-            <span class="file-status ${existeVideo ? 'status-ok' : 'status-missing'}" title="${existeVideo ? 'Video listo' : 'Falta archivo de video'}"></span>
+            <span class="file-status ${existeVideo ? 'status-ok' : 'status-missing'}" title="${existeVideo ? 'Archivo listo' : 'Falta archivo'}"></span>
             <span>${escena.video} (~${durV.toFixed(1)}s)</span>
           </div>
           <button class="btn-eliminar-escena" data-index="${idx}" title="Eliminar escena">🗑️</button>
         </div>
+      </div>
+
+      <div class="scene-fx-row">
+        <div class="scene-fx-item">
+          <span>✨ Efecto:</span>
+          <select class="form-control select-efecto-escena" data-index="${idx}" title="Movimiento de cámara sobre la imagen o video">
+            <option value="none" ${efectoActual === 'none' ? 'selected' : ''}>Fijo (Sin efecto)</option>
+            <option value="zoom_in" ${efectoActual === 'zoom_in' ? 'selected' : ''}>🔍 Zoom adentro</option>
+            <option value="zoom_in_fast" ${efectoActual === 'zoom_in_fast' ? 'selected' : ''}>⚡ Zoom rápido</option>
+            <option value="zoom_out" ${efectoActual === 'zoom_out' ? 'selected' : ''}>🔎 Zoom afuera</option>
+            <option value="pan_right" ${efectoActual === 'pan_right' ? 'selected' : ''}>➡️ Paneo derecha</option>
+            <option value="pan_left" ${efectoActual === 'pan_left' ? 'selected' : ''}>⬅️ Paneo izquierda</option>
+          </select>
+        </div>
+        ${esImg ? `
+          <div class="scene-fx-item" title="Cuánto tiempo (en segundos) se mostrará esta imagen. Si tiene narración más larga, se alarga automáticamente.">
+            <span>⏱️ Duración (s):</span>
+            <input type="number" class="form-control input-duracion-imagen" data-index="${idx}" min="1" max="120" step="0.5" value="${durV.toFixed(1)}" style="width: 64px;" />
+          </div>
+        ` : ''}
       </div>
 
       <div class="form-group">
@@ -342,8 +388,8 @@ function renderizarProyecto() {
       </div>
 
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
-        <div class="dropzone btn-adjuntar-escena" data-index="${idx}" title="Cargar video MP4">
-          📁 ${existeVideo ? 'Cambiar Video' : 'Adjuntar Video MP4'}
+        <div class="dropzone btn-adjuntar-escena" data-index="${idx}" title="Cargar video MP4 o imagen JPG/PNG/WEBP">
+          🖼️ ${existeVideo ? 'Cambiar Video / Imagen' : 'Adjuntar Video / Imagen'}
         </div>
         <div class="dropzone btn-adjuntar-audio" data-index="${idx}" title="Cargar audio MP3 propio">
           🎙️ ${audioExistente ? 'Cambiar Audio MP3' : 'Adjuntar Audio MP3'}
@@ -356,6 +402,7 @@ function renderizarProyecto() {
       if (
         e.target.tagName !== "INPUT" &&
         e.target.tagName !== "TEXTAREA" &&
+        e.target.tagName !== "SELECT" &&
         !e.target.classList.contains("dropzone") &&
         !e.target.classList.contains("btn-eliminar-escena") &&
         !e.target.classList.contains("btn-play-escena") &&
@@ -366,6 +413,32 @@ function renderizarProyecto() {
     });
 
     contenedorEscenas.appendChild(card);
+  });
+
+  // Eventos para efecto de cámara y duración de imagen por escena
+  document.querySelectorAll(".select-efecto-escena").forEach(sel => {
+    sel.addEventListener("change", (e) => {
+      e.stopPropagation();
+      const i = parseInt(sel.dataset.index);
+      escenas[i].efecto = sel.value;
+      actualizarLineaTiempo();
+      if (i === escenaSeleccionadaIdx) {
+        seleccionarEscena(i, true);
+      }
+    });
+  });
+
+  document.querySelectorAll(".input-duracion-imagen").forEach(inp => {
+    inp.addEventListener("input", (e) => {
+      e.stopPropagation();
+      const i = parseInt(inp.dataset.index);
+      const val = Math.max(0.5, parseFloat(inp.value) || 5.0);
+      escenas[i].duracion = val;
+      if (datosProyecto.duraciones_video) {
+        datosProyecto.duraciones_video[escenas[i].video] = val;
+      }
+      actualizarLineaTiempo();
+    });
   });
 
   // Botón para alternar entre audio propio y texto TTS
@@ -509,8 +582,200 @@ function formatearTiempo(segundos) {
   return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
 }
 
+function esEscenaImagen(escena) {
+  if (!escena || !escena.video) return false;
+  if (datosProyecto && datosProyecto.tipos_media && datosProyecto.tipos_media[escena.video]) {
+    return datosProyecto.tipos_media[escena.video] === "imagen";
+  }
+  return /\.(jpg|jpeg|png|webp|bmp)$/i.test(escena.video);
+}
+
+function obtenerEstiloTextoActual() {
+  return {
+    fuente: selectFuenteTexto ? selectFuenteTexto.value : "infantil",
+    color: inputColorTexto ? inputColorTexto.value : "#FFE500",
+    negrita: btnNegritaTexto ? btnNegritaTexto.classList.contains("active") : true,
+    borde: checkBordeTexto ? checkBordeTexto.checked : true,
+    usar_fondo: checkFondoTexto ? checkFondoTexto.checked : false,
+    color_fondo: inputColorFondoTexto ? inputColorFondoTexto.value : "#000000",
+    opacidad_fondo: selectOpacidadFondoTexto ? parseFloat(selectOpacidadFondoTexto.value) : 0.75,
+    tamano: selectTamanoTexto ? selectTamanoTexto.value : "grande",
+    posicion: selectPosicionTexto ? selectPosicionTexto.value : "centro"
+  };
+}
+
+function cargarEstiloTextoEnUI(cfg) {
+  if (!cfg) return;
+  if (selectFuenteTexto && cfg.fuente) selectFuenteTexto.value = cfg.fuente;
+  if (inputColorTexto && cfg.color) inputColorTexto.value = cfg.color;
+  if (btnNegritaTexto && cfg.negrita !== undefined) {
+    btnNegritaTexto.classList.toggle("active", Boolean(cfg.negrita));
+  }
+  if (checkBordeTexto && cfg.borde !== undefined) checkBordeTexto.checked = Boolean(cfg.borde);
+  if (checkFondoTexto && cfg.usar_fondo !== undefined) checkFondoTexto.checked = Boolean(cfg.usar_fondo);
+  if (inputColorFondoTexto && cfg.color_fondo) inputColorFondoTexto.value = cfg.color_fondo;
+  if (selectOpacidadFondoTexto && cfg.opacidad_fondo !== undefined) {
+    const opt = Array.from(selectOpacidadFondoTexto.options).find(o => parseFloat(o.value) === parseFloat(cfg.opacidad_fondo));
+    if (opt) selectOpacidadFondoTexto.value = opt.value;
+  }
+  if (selectTamanoTexto && cfg.tamano) selectTamanoTexto.value = cfg.tamano;
+  if (selectPosicionTexto && cfg.posicion) selectPosicionTexto.value = cfg.posicion;
+}
+
+function hexARgba(hex, alpha) {
+  const clean = (hex || "#000000").replace("#", "");
+  const r = parseInt(clean.substring(0, 2), 16) || 0;
+  const g = parseInt(clean.substring(2, 4), 16) || 0;
+  const b = parseInt(clean.substring(4, 6), 16) || 0;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function aplicarEstiloTextoEnVivo() {
+  if (!screenOverlayText) return;
+  const est = obtenerEstiloTextoActual();
+
+  const mapaFuentes = {
+    infantil: "'Comic Sans MS', 'Trebuchet MS', sans-serif",
+    moderna: "'Segoe UI', system-ui, sans-serif",
+    impacto: "Impact, 'Arial Black', sans-serif",
+    clasica: "Arial, Helvetica, sans-serif",
+    elegante: "Georgia, 'Times New Roman', serif"
+  };
+  const mapaTamanos = {
+    pequeno: "18px",
+    mediano: "23px",
+    grande: "28px",
+    xl: "34px"
+  };
+
+  screenOverlayText.style.fontFamily = mapaFuentes[est.fuente] || mapaFuentes.infantil;
+  screenOverlayText.style.color = est.color;
+  screenOverlayText.style.fontWeight = est.negrita ? "900" : "400";
+  screenOverlayText.style.fontSize = mapaTamanos[est.tamano] || "28px";
+
+  if (est.usar_fondo) {
+    screenOverlayText.style.backgroundColor = hexARgba(est.color_fondo, est.opacidad_fondo);
+    screenOverlayText.style.padding = "6px 14px";
+  } else {
+    screenOverlayText.style.backgroundColor = "transparent";
+    screenOverlayText.style.padding = "2px 6px";
+  }
+
+  if (est.borde) {
+    const px = est.negrita ? "2px" : "1.5px";
+    screenOverlayText.style.textShadow = `${px} ${px} 0 #000, -${px} ${px} 0 #000, ${px} -${px} 0 #000, -${px} -${px} 0 #000, 0px 3px 8px rgba(0,0,0,0.85)`;
+  } else {
+    screenOverlayText.style.textShadow = "0px 2px 6px rgba(0,0,0,0.5)";
+  }
+
+  if (est.posicion === "arriba") {
+    screenOverlayText.style.top = "16%";
+    screenOverlayText.style.transform = "translate(-50%, 0%)";
+  } else if (est.posicion === "abajo") {
+    screenOverlayText.style.top = "80%";
+    screenOverlayText.style.transform = "translate(-50%, -50%)";
+  } else {
+    screenOverlayText.style.top = "50%";
+    screenOverlayText.style.transform = "translate(-50%, -50%)";
+  }
+
+  if (datosProyecto && datosProyecto.guion) {
+    datosProyecto.guion.estilo_texto = est;
+  }
+}
+
+function aplicarPresetTexto(preset) {
+  const presets = {
+    clasico:  { fuente: "infantil", color: "#FFE500", negrita: true,  borde: true,  usar_fondo: false, color_fondo: "#000000", opacidad_fondo: 0.75, tamano: "grande",  posicion: "centro" },
+    viral:    { fuente: "moderna",  color: "#FFFFFF", negrita: true,  borde: false, usar_fondo: true,  color_fondo: "#000000", opacidad_fondo: 0.75, tamano: "mediano", posicion: "abajo"  },
+    impacto:  { fuente: "impacto",  color: "#FFFFFF", negrita: true,  borde: true,  usar_fondo: true,  color_fondo: "#DC2626", opacidad_fondo: 0.90, tamano: "grande",  posicion: "arriba" },
+    infantil: { fuente: "infantil", color: "#FFE500", negrita: true,  borde: true,  usar_fondo: true,  color_fondo: "#7C3AED", opacidad_fondo: 0.90, tamano: "grande",  posicion: "centro" },
+    limpio:   { fuente: "moderna",  color: "#111827", negrita: true,  borde: false, usar_fondo: true,  color_fondo: "#FFFFFF", opacidad_fondo: 0.90, tamano: "mediano", posicion: "abajo"  }
+  };
+  const p = presets[preset];
+  if (!p) return;
+  cargarEstiloTextoEnUI(p);
+  if (checkSinTexto && checkSinTexto.checked) {
+    checkSinTexto.checked = false;
+    if (datosProyecto && datosProyecto.guion) {
+      datosProyecto.guion.sin_texto = false;
+      screenOverlayText.textContent = datosProyecto.guion.escenas?.[escenaSeleccionadaIdx]?.texto_pantalla || "";
+    }
+    actualizarLineaTiempo();
+  }
+  aplicarEstiloTextoEnVivo();
+  mostrarNotificacion(`🎨 Estilo de texto '${preset}' aplicado en vivo.`);
+}
+
+function limpiarClasesEfecto(el) {
+  if (!el) return;
+  el.classList.remove("fx-zoom_in", "fx-zoom_in_fast", "fx-zoom_out", "fx-pan_left", "fx-pan_right", "fx-paused");
+}
+
+function aplicarEfectoPreview(el, efecto, duracion, reproduciendo = true) {
+  if (!el) return;
+  limpiarClasesEfecto(el);
+  if (!efecto || efecto === "none") return;
+  el.style.setProperty("--fx-dur", `${Math.max(1, duracion)}s`);
+  // Forzar reflow para reiniciar animación desde el inicio
+  void el.offsetWidth;
+  el.classList.add(`fx-${efecto}`);
+  if (!reproduciendo) {
+    el.classList.add("fx-paused");
+  }
+}
+
+function detenerTemporizadorImagen() {
+  if (timerImagenPreview) {
+    clearInterval(timerImagenPreview);
+    timerImagenPreview = null;
+  }
+  imagenReproduciendo = false;
+  callbackFinImagen = null;
+}
+
+function iniciarTemporizadorImagen(duracionSeg, alTerminar = null, desdeSeg = 0) {
+  detenerTemporizadorImagen();
+  duracionImagenActual = Math.max(0.5, duracionSeg);
+  transcurridoImagenSeg = desdeSeg;
+  inicioImagenMs = Date.now() - (desdeSeg * 1000);
+  imagenReproduciendo = true;
+  callbackFinImagen = alTerminar;
+
+  if (imagePreview) imagePreview.classList.remove("fx-paused");
+  actualizarBotonPlayPause(true);
+
+  timerImagenPreview = setInterval(() => {
+    const t = (Date.now() - inicioImagenMs) / 1000;
+    transcurridoImagenSeg = Math.min(duracionImagenActual, t);
+    actualizarIndicadorTiempo();
+    if (t >= duracionImagenActual) {
+      const cb = callbackFinImagen;
+      detenerTemporizadorImagen();
+      if (typeof cb === "function") {
+        cb();
+      } else {
+        actualizarBotonPlayPause(false);
+      }
+    }
+  }, 100);
+}
+
 function actualizarIndicadorTiempo() {
   if (!playerTimeDisplay) return;
+
+  // Si la escena activa en pantalla es una imagen
+  if (imagePreview && imagePreview.style.display !== "none") {
+    const tiempoActual = formatearTiempo(transcurridoImagenSeg);
+    const durTotal = formatearTiempo(duracionImagenActual);
+    if (modoSecuenciaCompleta && listaEscenasSecuencia.length > 0) {
+      playerTimeDisplay.textContent = `[${indiceSecuenciaActual + 1}/${listaEscenasSecuencia.length}] ${tiempoActual} / ${durTotal}`;
+    } else {
+      playerTimeDisplay.textContent = `${tiempoActual} / ${durTotal}`;
+    }
+    return;
+  }
+
   if (!videoPreview || !videoPreview.duration || isNaN(videoPreview.duration)) {
     playerTimeDisplay.textContent = "00:00 / 00:00";
     return;
@@ -529,11 +794,45 @@ function actualizarBotonPlayPause(reproduciendo) {
   if (textoPlayPause) textoPlayPause.textContent = reproduciendo ? "Pausar" : "Reproducir";
   if (overlayPlayButton) {
     const tieneVideo = videoPreview && videoPreview.src && videoPreview.style.display !== "none";
-    overlayPlayButton.style.display = (tieneVideo && !reproduciendo) ? "flex" : "none";
+    const tieneImagen = imagePreview && imagePreview.src && imagePreview.style.display !== "none";
+    overlayPlayButton.style.display = ((tieneVideo || tieneImagen) && !reproduciendo) ? "flex" : "none";
   }
 }
 
 async function alternarReproduccion() {
+  const esImgVisible = imagePreview && imagePreview.style.display !== "none";
+
+  if (esImgVisible) {
+    if (imagenReproduciendo) {
+      if (timerImagenPreview) {
+        clearInterval(timerImagenPreview);
+        timerImagenPreview = null;
+      }
+      imagenReproduciendo = false;
+      imagePreview.classList.add("fx-paused");
+      if (audioPreview) audioPreview.pause();
+      if (modoSecuenciaCompleta && musicaPreview) musicaPreview.pause();
+      actualizarBotonPlayPause(false);
+    } else {
+      const reiniciar = transcurridoImagenSeg >= duracionImagenActual - 0.1;
+      const desde = reiniciar ? 0 : transcurridoImagenSeg;
+      if (reiniciar) {
+        const escena = datosProyecto?.guion?.escenas?.[escenaSeleccionadaIdx];
+        aplicarEfectoPreview(imagePreview, escena?.efecto || "none", duracionImagenActual, true);
+      }
+      if (audioPreview && audioPreview.src) {
+        if (reiniciar) audioPreview.currentTime = 0;
+        audioPreview.play().catch(() => {});
+      }
+      if (modoSecuenciaCompleta && musicaPreview && musicaPreview.src) {
+        musicaPreview.play().catch(() => {});
+      }
+      const alFin = modoSecuenciaCompleta ? () => reproducirPasoSecuencia(indiceSecuenciaActual + 1) : null;
+      iniciarTemporizadorImagen(duracionImagenActual, alFin, desde);
+    }
+    return;
+  }
+
   if (modoSecuenciaCompleta) {
     if (!videoPreview) return;
     if (videoPreview.paused) {
@@ -573,7 +872,7 @@ async function alternarReproduccion() {
 
   const existeVideo = datosProyecto.archivos_existentes && datosProyecto.archivos_existentes[escena.video];
   if (!existeVideo) {
-    mostrarNotificacion(`No hay video MP4 adjunto para la escena ${escenaSeleccionadaIdx + 1} (${escena.video}).`, "info");
+    mostrarNotificacion(`No hay video o imagen adjunta para la escena ${escenaSeleccionadaIdx + 1} (${escena.video}).`, "info");
     return;
   }
 
@@ -665,6 +964,7 @@ function iniciarReproduccionSecuencia() {
 }
 
 function detenerReproduccionSecuencia(finalizado = false) {
+  detenerTemporizadorImagen();
   if (!modoSecuenciaCompleta) return;
   modoSecuenciaCompleta = false;
   if (btnReproducirTodo) {
@@ -691,6 +991,7 @@ function detenerReproduccionSecuencia(finalizado = false) {
 
 async function reproducirPasoSecuencia(idxSecuencia) {
   if (!modoSecuenciaCompleta) return;
+  detenerTemporizadorImagen();
 
   if (idxSecuencia >= listaEscenasSecuencia.length) {
     detenerReproduccionSecuencia(true);
@@ -717,26 +1018,16 @@ async function reproducirPasoSecuencia(idxSecuencia) {
 
   if (screenOverlayText) {
     screenOverlayText.textContent = checkSinTexto.checked ? "" : (escena.texto_pantalla || "");
+    aplicarEstiloTextoEnVivo();
   }
 
-  const videoUrl = `/media/${encodeURIComponent(canalActual)}/${encodeURIComponent(proyectoActual)}/${encodeURIComponent(escena.video)}`;
-
-  if (videoPreview) {
-    videoPreview.loop = false;
-    if (videoPreview.getAttribute("data-src") !== videoUrl) {
-      videoPreview.setAttribute("data-src", videoUrl);
-      videoPreview.src = videoUrl;
-      videoPreview.load();
-    } else {
-      videoPreview.currentTime = 0;
-    }
-    videoPreview.style.display = "block";
-    if (screenPlaceholder) screenPlaceholder.style.display = "none";
-  }
+  const mediaUrl = `/media/${encodeURIComponent(canalActual)}/${encodeURIComponent(proyectoActual)}/${encodeURIComponent(escena.video)}`;
+  const esImg = esEscenaImagen(escena);
 
   // Audio / Narración sincronizada si existe
   const audioNombre = datosProyecto.archivos_audio_existentes ? (datosProyecto.archivos_audio_existentes[idxOriginal] || datosProyecto.archivos_audio_existentes[String(idxOriginal)]) : null;
   const reproducirAudio = !escena.usar_tts && audioNombre && (!checkSinVoz || !checkSinVoz.checked);
+  const durAudioReal = datosProyecto.duraciones_audio ? (datosProyecto.duraciones_audio[idxOriginal] || datosProyecto.duraciones_audio[String(idxOriginal)] || 0) : 0;
 
   if (audioPreview) {
     if (reproducirAudio) {
@@ -747,6 +1038,47 @@ async function reproducirPasoSecuencia(idxSecuencia) {
       audioPreview.pause();
       audioPreview.removeAttribute("src");
     }
+  }
+
+  if (esImg && imagePreview) {
+    if (videoPreview) {
+      videoPreview.pause();
+      videoPreview.style.display = "none";
+    }
+    imagePreview.src = mediaUrl;
+    imagePreview.style.display = "block";
+    if (screenPlaceholder) screenPlaceholder.style.display = "none";
+
+    const durBase = Math.max(0.5, parseFloat(escena.duracion !== undefined ? escena.duracion : 5.0));
+    const durTotal = reproducirAudio ? Math.max(durBase, durAudioReal) : durBase;
+    aplicarEfectoPreview(imagePreview, escena.efecto || "none", durTotal, true);
+
+    if (audioPreview && reproducirAudio) {
+      audioPreview.play().catch(e => console.warn("Audio diferido:", e));
+    }
+    iniciarTemporizadorImagen(durTotal, () => reproducirPasoSecuencia(indiceSecuenciaActual + 1), 0);
+    actualizarIndicadorTiempo();
+    return;
+  }
+
+  if (imagePreview) {
+    imagePreview.style.display = "none";
+    limpiarClasesEfecto(imagePreview);
+  }
+
+  if (videoPreview) {
+    videoPreview.loop = false;
+    if (videoPreview.getAttribute("data-src") !== mediaUrl) {
+      videoPreview.setAttribute("data-src", mediaUrl);
+      videoPreview.src = mediaUrl;
+      videoPreview.load();
+    } else {
+      videoPreview.currentTime = 0;
+    }
+    videoPreview.style.display = "block";
+    if (screenPlaceholder) screenPlaceholder.style.display = "none";
+    const durV = datosProyecto.duraciones_video ? (datosProyecto.duraciones_video[escena.video] || 6) : 6;
+    aplicarEfectoPreview(videoPreview, escena.efecto || "none", durV, true);
   }
 
   try {
@@ -776,6 +1108,7 @@ async function reproducirPasoSecuencia(idxSecuencia) {
 
 function seleccionarEscena(idx, forzarPlay = false) {
   detenerReproduccionSecuencia(false);
+  detenerTemporizadorImagen();
   escenaSeleccionadaIdx = idx;
   document.querySelectorAll(".scene-card").forEach((c, i) => {
     c.classList.toggle("active", i === idx);
@@ -792,22 +1125,56 @@ function seleccionarEscena(idx, forzarPlay = false) {
   if (!datosProyecto || !datosProyecto.guion || !datosProyecto.guion.escenas[idx]) return;
   const escena = datosProyecto.guion.escenas[idx];
 
-  // Actualizar texto en pantalla
+  // Actualizar texto en pantalla y aplicar estilo en vivo
   screenOverlayText.textContent = checkSinTexto.checked ? "" : (escena.texto_pantalla || "");
+  aplicarEstiloTextoEnVivo();
 
-  // Si el video de la escena existe en la carpeta, cargarlo en el preview
-  const existeVideo = datosProyecto.archivos_existentes && datosProyecto.archivos_existentes[escena.video];
-  if (existeVideo) {
-    const videoUrl = `/media/${encodeURIComponent(canalActual)}/${encodeURIComponent(proyectoActual)}/${encodeURIComponent(escena.video)}`;
-    if (videoPreview.getAttribute("data-src") !== videoUrl) {
-      videoPreview.setAttribute("data-src", videoUrl);
-      videoPreview.src = videoUrl;
+  const existeMedia = datosProyecto.archivos_existentes && datosProyecto.archivos_existentes[escena.video];
+  const esImg = esEscenaImagen(escena);
+
+  if (existeMedia) {
+    const mediaUrl = `/media/${encodeURIComponent(canalActual)}/${encodeURIComponent(proyectoActual)}/${encodeURIComponent(escena.video)}`;
+
+    if (esImg && imagePreview) {
+      videoPreview.pause();
+      videoPreview.style.display = "none";
+      limpiarClasesEfecto(videoPreview);
+
+      imagePreview.src = mediaUrl;
+      imagePreview.style.display = "block";
+      screenPlaceholder.style.display = "none";
+
+      const durImg = Math.max(0.5, parseFloat(escena.duracion !== undefined ? escena.duracion : 5.0));
+      duracionImagenActual = durImg;
+      transcurridoImagenSeg = 0;
+
+      if (forzarPlay) {
+        aplicarEfectoPreview(imagePreview, escena.efecto || "none", durImg, true);
+        iniciarTemporizadorImagen(durImg, null, 0);
+      } else {
+        aplicarEfectoPreview(imagePreview, escena.efecto || "none", durImg, false);
+        actualizarBotonPlayPause(false);
+        actualizarIndicadorTiempo();
+      }
+      return;
+    }
+
+    // Es video MP4
+    if (imagePreview) {
+      imagePreview.style.display = "none";
+      limpiarClasesEfecto(imagePreview);
+    }
+    if (videoPreview.getAttribute("data-src") !== mediaUrl) {
+      videoPreview.setAttribute("data-src", mediaUrl);
+      videoPreview.src = mediaUrl;
       videoPreview.load();
     }
     videoPreview.style.display = "block";
     screenPlaceholder.style.display = "none";
 
+    const durV = datosProyecto.duraciones_video ? (datosProyecto.duraciones_video[escena.video] || 6) : 6;
     if (forzarPlay) {
+      aplicarEfectoPreview(videoPreview, escena.efecto || "none", durV, true);
       videoPreview.muted = false;
       if (btnMuteVideo) btnMuteVideo.textContent = "🔊";
       videoPreview.play().then(() => {
@@ -824,6 +1191,7 @@ function seleccionarEscena(idx, forzarPlay = false) {
         });
       });
     } else {
+      limpiarClasesEfecto(videoPreview);
       actualizarBotonPlayPause(!videoPreview.paused);
     }
   } else {
@@ -831,11 +1199,17 @@ function seleccionarEscena(idx, forzarPlay = false) {
     videoPreview.removeAttribute("src");
     videoPreview.removeAttribute("data-src");
     videoPreview.style.display = "none";
+    limpiarClasesEfecto(videoPreview);
+    if (imagePreview) {
+      imagePreview.style.display = "none";
+      imagePreview.removeAttribute("src");
+      limpiarClasesEfecto(imagePreview);
+    }
     screenPlaceholder.style.display = "flex";
     actualizarBotonPlayPause(false);
     if (playerTimeDisplay) playerTimeDisplay.textContent = "00:00 / 00:00";
     if (forzarPlay) {
-      mostrarNotificacion(`No hay video MP4 para la escena ${idx + 1} (${escena.video}). Usa "📁 Adjuntar Video MP4" para cargarlo.`, "info");
+      mostrarNotificacion(`No hay video o imagen para la escena ${idx + 1} (${escena.video}). Usa "🖼️ Adjuntar Video / Imagen" para cargarlo.`, "info");
     }
   }
 }
@@ -890,14 +1264,26 @@ function actualizarLineaTiempo() {
     const estaActiva = (idx === escenaSeleccionadaIdx);
     const existeVideo = datosProyecto.archivos_existentes && datosProyecto.archivos_existentes[escena.video];
 
-    // 1. Clip Video
+    // 1. Clip Video / Imagen
+    const esImg = esEscenaImagen(escena);
     const clipV = document.createElement("div");
     clipV.className = `timeline-clip clip-video ${estaActiva ? 'active-timeline-clip' : ''}`;
     clipV.dataset.sceneIndex = idx;
     const volVid = parseFloat(selectVolumenVideo.value);
-    const estadoAudioVideo = volVid === 0 ? "🔇 Mute" : `🔊 ${Math.round(volVid * 100)}%`;
-    clipV.innerHTML = `<span>🎬 Escena ${idx + 1} (${escena.video}) [${estadoAudioVideo}]</span><span class="clip-badge">${durV.toFixed(1)}s</span>`;
-    clipV.title = existeVideo ? `Video listo: ${escena.video} (~${durV.toFixed(1)}s)` : `⚠️ Falta archivo de video: ${escena.video}`;
+    const mapaFx = {
+      zoom_in: "🔍 Zoom+",
+      zoom_in_fast: "⚡ Zoom++",
+      zoom_out: "🔎 Zoom-",
+      pan_right: "➡️ Pan→",
+      pan_left: "⬅️ Pan←"
+    };
+    const fxTxt = escena.efecto && mapaFx[escena.efecto] ? ` • ${mapaFx[escena.efecto]}` : "";
+    const estadoAudioVideo = esImg ? `🖼️ Img${fxTxt}` : (volVid === 0 ? `🔇 Mute${fxTxt}` : `🔊 ${Math.round(volVid * 100)}%${fxTxt}`);
+    clipV.innerHTML = `<span>${esImg ? '🖼️' : '🎬'} Escena ${idx + 1} (${escena.video}) [${estadoAudioVideo}]</span><span class="clip-badge">${durV.toFixed(1)}s</span>`;
+    clipV.title = existeVideo ? `${esImg ? 'Imagen' : 'Video'} lista: ${escena.video} (~${durV.toFixed(1)}s)` : `⚠️ Falta archivo: ${escena.video}`;
+    if (esImg) {
+      clipV.style.background = "linear-gradient(135deg, #0ea5e9, #6366f1)";
+    }
     if (!existeVideo) {
       clipV.style.border = "1px dashed rgba(239, 68, 68, 0.7)";
       clipV.style.opacity = "0.75";
@@ -1001,8 +1387,9 @@ inputArchivoEscena.addEventListener("change", async (e) => {
   if (!file || indiceEscenaParaSubir < 0) return;
 
   const idx = indiceEscenaParaSubir;
-  const escena = datosProyecto.guion.escenas[idx];
-  const nombreDestino = escena.video;
+  const extSubida = (file.name.includes(".") ? file.name.substring(file.name.lastIndexOf(".")).toLowerCase() : ".mp4");
+  const esImgSubida = /\.(jpg|jpeg|png|webp|bmp)$/i.test(extSubida);
+  const nombreDestino = `escena-${idx + 1}${extSubida}`;
 
   // Estado inline de carga en el botón de la tarjeta
   const btnSubir = document.querySelector(`.btn-adjuntar-escena[data-index="${idx}"]`);
@@ -1018,6 +1405,7 @@ inputArchivoEscena.addEventListener("change", async (e) => {
   formData.append("canal", canalActual);
   formData.append("proyecto", proyectoActual);
   formData.append("nombre_destino", nombreDestino);
+  formData.append("indice_escena", String(idx));
   formData.append("archivo", file);
 
   try {
@@ -1027,10 +1415,11 @@ inputArchivoEscena.addEventListener("change", async (e) => {
     });
     const data = await res.json();
     if (data.ok) {
-      mostrarNotificacion(`✓ Video Escena ${idx + 1} (${nombreDestino}) cargado correctamente`);
+      mostrarNotificacion(`✓ ${esImgSubida ? 'Imagen' : 'Video'} Escena ${idx + 1} (${data.nombre}) cargada correctamente`);
       await cargarProyecto(canalActual, proyectoActual);
+      seleccionarEscena(idx, true);
     } else {
-      mostrarNotificacion("Error al subir video: " + data.error, "error");
+      mostrarNotificacion("Error al subir archivo: " + data.error, "error");
       if (btnSubir) {
         btnSubir.innerHTML = textoOriginal;
         btnSubir.style.pointerEvents = "auto";
@@ -1038,7 +1427,7 @@ inputArchivoEscena.addEventListener("change", async (e) => {
       }
     }
   } catch (err) {
-    mostrarNotificacion("Error de conexión al subir video", "error");
+    mostrarNotificacion("Error de conexión al subir archivo", "error");
     if (btnSubir) {
       btnSubir.innerHTML = textoOriginal;
       btnSubir.style.pointerEvents = "auto";
@@ -1240,6 +1629,7 @@ async function guardarGuion(silencioso = false) {
   if (selectVolumenMusica) {
     datosProyecto.guion.volumen_musica = parseFloat(selectVolumenMusica.value);
   }
+  datosProyecto.guion.estilo_texto = obtenerEstiloTextoActual();
 
   try {
     const res = await fetch("/api/proyecto/guardar", {
@@ -1337,7 +1727,51 @@ if (checkSinTexto) {
       datosProyecto.guion.sin_texto = checkSinTexto.checked;
     }
     screenOverlayText.textContent = checkSinTexto.checked ? "" : (datosProyecto.guion?.escenas?.[escenaSeleccionadaIdx]?.texto_pantalla || "");
+    if (panelEstiloTexto) {
+      panelEstiloTexto.style.display = checkSinTexto.checked ? "none" : "flex";
+    }
+    if (btnToggleEstiloTexto) {
+      btnToggleEstiloTexto.classList.toggle("active", !checkSinTexto.checked);
+    }
+    aplicarEstiloTextoEnVivo();
     actualizarLineaTiempo();
+  });
+}
+
+// Panel y controles de Estilo de Texto en Pantalla
+if (btnToggleEstiloTexto && panelEstiloTexto) {
+  btnToggleEstiloTexto.addEventListener("click", () => {
+    const visible = panelEstiloTexto.style.display !== "none";
+    panelEstiloTexto.style.display = visible ? "none" : "flex";
+    btnToggleEstiloTexto.classList.toggle("active", !visible);
+    if (!visible && checkSinTexto && checkSinTexto.checked) {
+      checkSinTexto.checked = false;
+      if (datosProyecto && datosProyecto.guion) {
+        datosProyecto.guion.sin_texto = false;
+        screenOverlayText.textContent = datosProyecto.guion.escenas?.[escenaSeleccionadaIdx]?.texto_pantalla || "";
+      }
+      aplicarEstiloTextoEnVivo();
+      actualizarLineaTiempo();
+    }
+  });
+}
+
+document.querySelectorAll(".btn-text-preset").forEach(btn => {
+  btn.addEventListener("click", () => {
+    aplicarPresetTexto(btn.dataset.preset);
+  });
+});
+
+[selectFuenteTexto, inputColorTexto, checkBordeTexto, checkFondoTexto, inputColorFondoTexto, selectOpacidadFondoTexto, selectTamanoTexto, selectPosicionTexto].forEach(el => {
+  if (!el) return;
+  el.addEventListener("input", aplicarEstiloTextoEnVivo);
+  el.addEventListener("change", aplicarEstiloTextoEnVivo);
+});
+
+if (btnNegritaTexto) {
+  btnNegritaTexto.addEventListener("click", () => {
+    btnNegritaTexto.classList.toggle("active");
+    aplicarEstiloTextoEnVivo();
   });
 }
 
@@ -1388,7 +1822,8 @@ btnComenzarEdicion.addEventListener("click", async () => {
         transicion: transicionSeleccionada,
         duracion_transicion: duracionTransicionSeleccionada,
         musica_fondo: musicaSeleccionada,
-        volumen_musica: volMusica
+        volumen_musica: volMusica,
+        estilo_texto: obtenerEstiloTextoActual()
       })
     });
     const data = await res.json();
@@ -1758,6 +2193,12 @@ function configurarEventos() {
     });
   }
 
+  if (imagePreview) {
+    imagePreview.addEventListener("click", () => {
+      alternarReproduccion();
+    });
+  }
+
   if (btnPlayPauseVideo) {
     btnPlayPauseVideo.addEventListener("click", (e) => {
       e.preventDefault();
@@ -1781,6 +2222,10 @@ function configurarEventos() {
           musicaPreview.play().catch(() => {});
         }
         reproducirPasoSecuencia(0);
+      } else if (imagePreview && imagePreview.style.display !== "none") {
+        const escena = datosProyecto?.guion?.escenas?.[escenaSeleccionadaIdx];
+        aplicarEfectoPreview(imagePreview, escena?.efecto || "none", duracionImagenActual, true);
+        iniciarTemporizadorImagen(duracionImagenActual, null, 0);
       } else if (videoPreview && videoPreview.src && videoPreview.style.display !== "none") {
         videoPreview.currentTime = 0;
         videoPreview.play().then(() => actualizarBotonPlayPause(true)).catch(() => {});

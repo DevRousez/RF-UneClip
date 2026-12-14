@@ -277,6 +277,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             duracion_transicion = float(cuerpo.get("duracion_transicion", 0.5))
             musica_fondo = cuerpo.get("musica_fondo")
             volumen_musica = float(cuerpo.get("volumen_musica", 0.35))
+            estilo_texto = cuerpo.get("estilo_texto")
 
             if ESTADO_RENDER["en_progreso"]:
                 self.responder_json({"ok": False, "error": "Ya hay una edición en progreso"})
@@ -285,7 +286,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             # Iniciar edición en segundo plano
             hilo = threading.Thread(
                 target=self.ejecutar_edicion_en_segundo_plano,
-                args=(canal, proyecto, voz, sin_texto, sin_voz, volumen_video, volumen_voz, formato, transicion, duracion_transicion, musica_fondo, volumen_musica)
+                args=(canal, proyecto, voz, sin_texto, sin_voz, volumen_video, volumen_voz, formato, transicion, duracion_transicion, musica_fondo, volumen_musica, estilo_texto)
             )
             hilo.daemon = True
             hilo.start()
@@ -378,14 +379,23 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
         try:
             tamano_total = ruta_archivo.stat().st_size
             ext = ruta_archivo.suffix.lower()
-            if ext == ".mp4":
-                content_type = "video/mp4"
-            elif ext == ".mp3":
-                content_type = "audio/mpeg"
-            elif ext in [".png", ".jpg", ".jpeg"]:
-                content_type = f"image/{ext.replace('.', '')}"
-            else:
-                content_type = "application/octet-stream"
+            mime_map = {
+                ".mp4": "video/mp4",
+                ".mov": "video/quicktime",
+                ".webm": "video/webm",
+                ".mkv": "video/x-matroska",
+                ".mp3": "audio/mpeg",
+                ".wav": "audio/wav",
+                ".m4a": "audio/mp4",
+                ".aac": "audio/aac",
+                ".ogg": "audio/ogg",
+                ".png": "image/png",
+                ".jpg": "image/jpeg",
+                ".jpeg": "image/jpeg",
+                ".webp": "image/webp",
+                ".bmp": "image/bmp",
+            }
+            content_type = mime_map.get(ext, "application/octet-stream")
 
             range_header = self.headers.get("Range")
             if range_header and range_header.startswith("bytes="):
@@ -520,19 +530,25 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             nombres_cubiertos.add(nombre_v.lower())
             escenas_limpias.append(escena)
 
-        # 2. Auto-descubrir SOLO escenas genuinamente nuevas (números de escena aún no cubiertos)
+        # 2. Auto-descubrir SOLO escenas genuinamente nuevas (videos o imágenes con números de escena aún no cubiertos)
         carpeta_escenas = carpeta / "escenas"
         candidatos_disco = []
         if carpeta_escenas.is_dir():
-            for f in carpeta_escenas.glob("*.mp4"):
-                if f.is_file() and f.stat().st_size > 0 and not video_editor.es_video_final_o_ignorable(f.name, proyecto):
-                    candidatos_disco.append(f)
-
-        # Solo buscar en la raíz del proyecto si 'escenas/' no contiene videos, y exigiendo patrón explícito de escena
-        if not candidatos_disco:
-            for f in carpeta.glob("*.mp4"):
+            for f in carpeta_escenas.iterdir():
                 if (
                     f.is_file()
+                    and f.suffix.lower() in video_editor.EXTENSIONES_MEDIA_ESCENA
+                    and f.stat().st_size > 0
+                    and not video_editor.es_video_final_o_ignorable(f.name, proyecto)
+                ):
+                    candidatos_disco.append(f)
+
+        # Solo buscar en la raíz del proyecto si 'escenas/' no contiene archivos, y exigiendo patrón explícito de escena
+        if not candidatos_disco:
+            for f in carpeta.iterdir():
+                if (
+                    f.is_file()
+                    and f.suffix.lower() in video_editor.EXTENSIONES_MEDIA_ESCENA
                     and f.stat().st_size > 0
                     and not video_editor.es_video_final_o_ignorable(f.name, proyecto)
                     and re.search(r"(?:escena|esena|scene)[\s_-]*\d+", f.name, re.IGNORECASE)
@@ -558,12 +574,16 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
 
         for num_f in sorted(nuevos_por_num.keys()):
             f_extra = nuevos_por_num[num_f]
-            escenas_limpias.append({
+            nueva_esc = {
                 "video": f_extra.name,
                 "texto_pantalla": f"ESCENA {num_f}",
                 "texto_voz": "",
                 "activa": True
-            })
+            }
+            if video_editor.es_imagen(f_extra):
+                nueva_esc["duracion"] = 5.0
+                nueva_esc["efecto"] = "zoom_in"
+            escenas_limpias.append(nueva_esc)
             numeros_cubiertos.add(num_f)
             guion_modificado = True
 
@@ -590,9 +610,10 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             except Exception:
                 pass
 
-        # 3. Chequear presencia y duración de archivos de video y audio para cada escena
+        # 3. Chequear presencia y duración de archivos de video/imagen y audio para cada escena
         archivos_existentes = {}
         duraciones_video = {}
+        tipos_media = {}
         archivos_audio_existentes = {}
         duraciones_audio = {}
 
@@ -603,7 +624,17 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
                 archivos_existentes[nombre_v] = True
                 if r.name != nombre_v:
                     archivos_existentes[r.name] = True
-                if shutil.which("ffprobe"):
+
+                es_img = video_editor.es_imagen(r)
+                tipo_m = "imagen" if es_img else "video"
+                tipos_media[nombre_v] = tipo_m
+                tipos_media[r.name] = tipo_m
+
+                if es_img:
+                    dur_img = max(0.5, float(escena.get("duracion", 5.0)))
+                    duraciones_video[nombre_v] = dur_img
+                    duraciones_video[r.name] = dur_img
+                elif shutil.which("ffprobe"):
                     try:
                         info = video_editor.obtener_info_media(r)
                         duraciones_video[nombre_v] = info["duracion"]
@@ -614,7 +645,9 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
                     duraciones_video[nombre_v] = 10.0
             else:
                 archivos_existentes[nombre_v] = False
-                duraciones_video[nombre_v] = 10.0
+                es_img_nom = video_editor.es_imagen(nombre_v)
+                tipos_media[nombre_v] = "imagen" if es_img_nom else "video"
+                duraciones_video[nombre_v] = max(0.5, float(escena.get("duracion", 5.0))) if es_img_nom else 10.0
 
             # Buscar audio existente incorporado respetando el número de escena del video
             audio_hallado = video_editor.buscar_audio_existente_escena(
@@ -654,6 +687,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             "archivos_audio_existentes": archivos_audio_existentes,
             "duraciones_video": duraciones_video,
             "duraciones_audio": duraciones_audio,
+            "tipos_media": tipos_media,
             "musica_fondo": musica_hallada.name if musica_hallada else None,
             "duracion_musica": duracion_musica
         }
@@ -688,6 +722,8 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
                     parametros["proyecto"] = contenido.decode("utf-8", errors="ignore").strip()
                 elif 'name="nombre_destino"' in cabecera:
                     parametros["nombre_destino"] = contenido.decode("utf-8", errors="ignore").strip()
+                elif 'name="indice_escena"' in cabecera:
+                    parametros["indice_escena"] = contenido.decode("utf-8", errors="ignore").strip()
                 elif 'name="archivo"' in cabecera:
                     archivo_bytes = contenido
 
@@ -715,6 +751,27 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
 
             respuesta = {"ok": True, "ruta": str(ruta_guardar), "nombre": nombre}
 
+            # Si es una escena (video o imagen) y se indicó índice, actualizar guion.json con el nombre real y defaults de imagen
+            if subcarpeta == "escenas" and "indice_escena" in parametros:
+                try:
+                    idx_e = int(parametros["indice_escena"])
+                    ruta_guion = carpeta_canal / proyecto / "guion.json"
+                    if ruta_guion.exists():
+                        with open(ruta_guion, "r", encoding="utf-8") as fg:
+                            guion = json.load(fg)
+                        escenas_g = guion.get("escenas", [])
+                        if 0 <= idx_e < len(escenas_g):
+                            escenas_g[idx_e]["video"] = nombre
+                            if video_editor.es_imagen(nombre):
+                                if "duracion" not in escenas_g[idx_e]:
+                                    escenas_g[idx_e]["duracion"] = 5.0
+                                if not escenas_g[idx_e].get("efecto"):
+                                    escenas_g[idx_e]["efecto"] = "zoom_in"
+                            with open(ruta_guion, "w", encoding="utf-8") as fg:
+                                json.dump(guion, fg, indent=2, ensure_ascii=False)
+                except Exception:
+                    pass
+
             # Si es música de fondo global, actualizar guion.json y devolver duración
             if subcarpeta == "musica":
                 ruta_guion = carpeta_canal / proyecto / "guion.json"
@@ -738,7 +795,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
         except Exception as e:
             self.responder_json({"ok": False, "error": str(e)})
 
-    def ejecutar_edicion_en_segundo_plano(self, canal: str, proyecto: str, voz: str, sin_texto: bool, sin_voz: bool = False, volumen_video: float = 0.25, volumen_voz: float = 1.0, formato: str = "9:16", transicion: str = "fade", duracion_transicion: float = 0.5, musica_fondo: Optional[str] = None, volumen_musica: float = 0.35):
+    def ejecutar_edicion_en_segundo_plano(self, canal: str, proyecto: str, voz: str, sin_texto: bool, sin_voz: bool = False, volumen_video: float = 0.25, volumen_voz: float = 1.0, formato: str = "9:16", transicion: str = "fade", duracion_transicion: float = 0.5, musica_fondo: Optional[str] = None, volumen_musica: float = 0.35, estilo_texto: Optional[Dict[str, Any]] = None):
         """Ejecuta el renderizado y actualiza el estado de progreso en vivo."""
         global ESTADO_RENDER
         ESTADO_RENDER["en_progreso"] = True
@@ -804,7 +861,8 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
                 transicion=transicion,
                 duracion_transicion=duracion_transicion,
                 musica_fondo=musica_fondo,
-                volumen_musica=volumen_musica
+                volumen_musica=volumen_musica,
+                estilo_texto=estilo_texto
             )
 
             nombre_final = f"{carpeta_proyecto.name} - FINAL.mp4"

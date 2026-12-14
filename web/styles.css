@@ -458,21 +458,71 @@ textarea.form-control {
   left: 50%;
   transform: translate(-50%, -50%);
   font-family: 'Comic Sans MS', 'Arial Black', sans-serif;
-  font-size: 32px;
+  font-size: 28px;
   font-weight: 900;
   color: #FFE500;
   text-align: center;
   text-shadow: 
-    3px 3px 0 #000,
-    -3px 3px 0 #000,
-    3px -3px 0 #000,
-    -3px -3px 0 #000,
+    2px 2px 0 #000,
+    -2px 2px 0 #000,
+    2px -2px 0 #000,
+    -2px -2px 0 #000,
     0px 4px 8px rgba(0,0,0,0.8);
-  letter-spacing: 1px;
+  letter-spacing: 0.5px;
   pointer-events: none;
-  max-width: 90%;
+  max-width: 88%;
   word-wrap: break-word;
+  white-space: pre-wrap;
+  line-height: 1.25;
+  border-radius: 8px;
+  padding: 4px 10px;
+  z-index: 6;
   transition: all 0.2s ease;
+}
+
+.screen-overlay-text:empty {
+  display: none;
+}
+
+/* Efectos de cámara en vivo en el visor (Ken Burns / Zoom / Paneo) */
+@keyframes kb-zoom-in {
+  from { transform: scale(1.0); }
+  to { transform: scale(1.25); }
+}
+@keyframes kb-zoom-in-fast {
+  from { transform: scale(1.0); }
+  to { transform: scale(1.45); }
+}
+@keyframes kb-zoom-out {
+  from { transform: scale(1.25); }
+  to { transform: scale(1.0); }
+}
+@keyframes kb-pan-right {
+  from { transform: scale(1.18) translateX(-6%); }
+  to { transform: scale(1.18) translateX(6%); }
+}
+@keyframes kb-pan-left {
+  from { transform: scale(1.18) translateX(6%); }
+  to { transform: scale(1.18) translateX(-6%); }
+}
+
+.fx-zoom_in {
+  animation: kb-zoom-in var(--fx-dur, 5s) linear forwards;
+}
+.fx-zoom_in_fast {
+  animation: kb-zoom-in-fast var(--fx-dur, 5s) linear forwards;
+}
+.fx-zoom_out {
+  animation: kb-zoom-out var(--fx-dur, 5s) linear forwards;
+}
+.fx-pan_right {
+  animation: kb-pan-right var(--fx-dur, 5s) linear forwards;
+}
+.fx-pan_left {
+  animation: kb-pan-left var(--fx-dur, 5s) linear forwards;
+}
+.fx-paused {
+  animation-play-state: paused !important;
 }
 
 .phone-notch {
@@ -721,6 +771,131 @@ textarea.form-control {
   color: var(--text-muted);
   margin: 0;
   white-space: nowrap;
+}
+
+.settings-card-texto {
+  border-color: rgba(245, 158, 11, 0.45) !important;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.08), rgba(15, 23, 42, 0.85)) !important;
+}
+
+.btn-estilo-texto-toggle {
+  padding: 3px 9px !important;
+  font-size: 11px !important;
+  background: rgba(245, 158, 11, 0.18) !important;
+  border: 1px solid rgba(245, 158, 11, 0.45) !important;
+  color: #fde68a !important;
+}
+
+.btn-estilo-texto-toggle:hover,
+.btn-estilo-texto-toggle.active {
+  background: rgba(245, 158, 11, 0.35) !important;
+  color: #fff !important;
+}
+
+.text-presets-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.btn-text-preset {
+  padding: 2px 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #e2e8f0;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.btn-text-preset:hover {
+  background: rgba(245, 158, 11, 0.3);
+  border-color: #f59e0b;
+  color: #fff;
+}
+
+.color-picker-mini {
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.btn-style-toggle {
+  width: 28px;
+  height: 26px;
+  border-radius: 5px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-tertiary);
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s ease;
+}
+
+.btn-style-toggle.active {
+  background: var(--accent-color);
+  border-color: #818cf8;
+  color: #fff;
+  box-shadow: 0 0 8px rgba(99, 102, 241, 0.45);
+}
+
+/* Fila de efecto y duración en cada tarjeta de escena */
+.scene-fx-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 6px 8px;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-radius: 6px;
+  flex-wrap: wrap;
+}
+
+.scene-fx-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.scene-fx-item select,
+.scene-fx-item input[type="number"] {
+  padding: 3px 6px;
+  font-size: 11px;
+  width: auto;
+  min-width: 0;
+}
+
+.scene-type-tag {
+  font-size: 10px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-weight: 700;
+}
+
+.scene-type-tag.is-img {
+  background: rgba(168, 85, 247, 0.25);
+  color: #e9d5ff;
+  border: 1px solid rgba(168, 85, 247, 0.5);
+}
+
+.scene-type-tag.is-vid {
+  background: rgba(59, 130, 246, 0.22);
+  color: #bfdbfe;
+  border: 1px solid rgba(59, 130, 246, 0.45);
 }
 
 /* Barra inferior: Línea de tiempo interactiva */
