@@ -438,10 +438,29 @@ textarea.form-control {
   overflow: hidden;
 }
 
-.phone-screen video {
+.phone-screen video,
+.phone-screen img#imagePreview {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.phone-screen.fit-contain {
+  background: #000;
+}
+
+.phone-screen.fit-contain video,
+.phone-screen.fit-contain img#imagePreview {
+  object-fit: contain !important;
+}
+
+.phone-screen.fit-blur {
+  background: radial-gradient(circle at center, #2b2440 0%, #161424 65%, #0d0c16 100%);
+}
+
+.phone-screen.fit-blur video,
+.phone-screen.fit-blur img#imagePreview {
+  object-fit: contain !important;
 }
 
 .screen-placeholder {

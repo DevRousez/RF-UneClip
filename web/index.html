@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>RF-UneClip ( AKDYA )</title>
-    <link rel="stylesheet" href="styles.css?v=5.4" />
+    <link rel="stylesheet" href="styles.css?v=5.5" />
   </head>
   <body>
     <!-- Encabezado Superior -->
@@ -117,6 +117,19 @@
                   </option>
                   <option value="16:9-fhd">🖥️ 16:9 Full HD (YouTube 1080p)</option>
                   <option value="1:1">⏹️ 1:1 Cuadrado (Instagram)</option>
+                </select>
+              </div>
+
+              <div class="config-item">
+                <label for="selectEncuadre" title="Cómo adaptar escenas cuando su proporción es diferente al formato elegido">🖼️ Encuadre:</label>
+                <select
+                  id="selectEncuadre"
+                  class="form-control"
+                  style="width: auto; padding: 4px 8px; font-weight: 600"
+                >
+                  <option value="cover" selected>🖼️ Llenar (Sin bordes)</option>
+                  <option value="blur">🌫️ Fondo difuminado</option>
+                  <option value="contain">⬛ Ajustar (Con bordes)</option>
                 </select>
               </div>
 
@@ -851,6 +864,6 @@
     <!-- Contenedor de notificaciones flotantes (Toast) -->
     <div class="toast-container" id="toastContainer"></div>
 
-    <script src="app.js?v=5.4"></script>
+    <script src="app.js?v=5.5"></script>
   </body>
 </html>

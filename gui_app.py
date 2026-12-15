@@ -71,7 +71,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
 
         # 1b. API: Versión del servidor
         if path == "/api/version":
-            self.responder_json({"version": "5.2", "musica_continua": True, "marca_agua_canal": True})
+            self.responder_json({"version": "5.5", "musica_continua": True, "marca_agua_canal": True, "encuadre": True})
             return
 
         # 1c. API: Obtener configuración de marca de agua del canal
@@ -342,6 +342,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             volumen_video = float(cuerpo.get("volumen_video", 0.25))
             volumen_voz = float(cuerpo.get("volumen_voz", 1.0))
             formato = cuerpo.get("formato", "9:16")
+            encuadre = cuerpo.get("encuadre", "cover")
             transicion = cuerpo.get("transicion", "fade")
             duracion_transicion = float(cuerpo.get("duracion_transicion", 0.5))
             musica_fondo = cuerpo.get("musica_fondo")
@@ -356,7 +357,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             # Iniciar edición en segundo plano
             hilo = threading.Thread(
                 target=self.ejecutar_edicion_en_segundo_plano,
-                args=(canal, proyecto, voz, sin_texto, sin_voz, volumen_video, volumen_voz, formato, transicion, duracion_transicion, musica_fondo, volumen_musica, estilo_texto, usar_marca_agua)
+                args=(canal, proyecto, voz, sin_texto, sin_voz, volumen_video, volumen_voz, formato, transicion, duracion_transicion, musica_fondo, volumen_musica, estilo_texto, usar_marca_agua, encuadre)
             )
             hilo.daemon = True
             hilo.start()
@@ -369,6 +370,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             videos_raw = cuerpo.get("videos", [])
             nombre_salida = cuerpo.get("salida", "compilacion_final.mp4")
             formato = cuerpo.get("formato", "16:9")
+            encuadre = cuerpo.get("encuadre", "cover")
             transicion = cuerpo.get("transicion", "fade")
             duracion_transicion = float(cuerpo.get("duracion_transicion", 0.5))
             
@@ -388,7 +390,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             
             hilo = threading.Thread(
                 target=self.ejecutar_compilacion_en_segundo_plano,
-                args=(videos, Path(nombre_salida), formato, transicion, duracion_transicion)
+                args=(videos, Path(nombre_salida), formato, transicion, duracion_transicion, encuadre)
             )
             hilo.daemon = True
             hilo.start()
@@ -935,7 +937,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
         except Exception as e:
             self.responder_json({"ok": False, "error": str(e)})
 
-    def ejecutar_edicion_en_segundo_plano(self, canal: str, proyecto: str, voz: str, sin_texto: bool, sin_voz: bool = False, volumen_video: float = 0.25, volumen_voz: float = 1.0, formato: str = "9:16", transicion: str = "fade", duracion_transicion: float = 0.5, musica_fondo: Optional[str] = None, volumen_musica: float = 0.35, estilo_texto: Optional[Dict[str, Any]] = None, usar_marca_agua: Optional[bool] = None):
+    def ejecutar_edicion_en_segundo_plano(self, canal: str, proyecto: str, voz: str, sin_texto: bool, sin_voz: bool = False, volumen_video: float = 0.25, volumen_voz: float = 1.0, formato: str = "9:16", transicion: str = "fade", duracion_transicion: float = 0.5, musica_fondo: Optional[str] = None, volumen_musica: float = 0.35, estilo_texto: Optional[Dict[str, Any]] = None, usar_marca_agua: Optional[bool] = None, encuadre: str = "cover"):
         """Ejecuta el renderizado y actualiza el estado de progreso en vivo."""
         global ESTADO_RENDER
         ESTADO_RENDER["en_progreso"] = True
@@ -983,7 +985,8 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             if ruta_musica_detectada and volumen_musica > 0:
                 ESTADO_RENDER["logs"].append(f"🎵 Canción continua en todo el video: '{ruta_musica_detectada.name}' al {int(volumen_musica*100)}% (se recortará automáticamente a la duración exacta del video).")
 
-            ESTADO_RENDER["logs"].append(f"📐 Formato seleccionado: {formato} ({ancho}x{alto}) a 24 fps.")
+            etq_enc = {"cover": "Llenar pantalla (Sin bordes negros)", "blur": "Fondo difuminado (Completo)", "contain": "Ajustar completo (Con bordes negros)"}.get(encuadre, "Llenar pantalla")
+            ESTADO_RENDER["logs"].append(f"📐 Formato seleccionado: {formato} ({ancho}x{alto}) a 24 fps • Encuadre: {etq_enc}.")
             if transicion in ("corte", "none", "ninguna", "") or duracion_transicion <= 0:
                 ESTADO_RENDER["logs"].append("⚡ Unión de escenas: Corte directo (sin transición).")
             else:
@@ -1009,7 +1012,8 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
                 volumen_musica=volumen_musica,
                 estilo_texto=estilo_texto,
                 canal_nombre=canal,
-                usar_marca_agua=usar_marca_agua
+                usar_marca_agua=usar_marca_agua,
+                encuadre=encuadre
             )
 
             nombre_final = f"{carpeta_proyecto.name} - FINAL.mp4"
@@ -1037,7 +1041,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
         finally:
             ESTADO_RENDER["en_progreso"] = False
 
-    def ejecutar_compilacion_en_segundo_plano(self, videos: List[Path], salida: Path, formato: str = "16:9", transicion: str = "fade", duracion_transicion: float = 0.5):
+    def ejecutar_compilacion_en_segundo_plano(self, videos: List[Path], salida: Path, formato: str = "16:9", transicion: str = "fade", duracion_transicion: float = 0.5, encuadre: str = "cover"):
         """Ejecuta la compilación de múltiples videos en segundo plano."""
         global ESTADO_RENDER
         ESTADO_RENDER["en_progreso"] = True
@@ -1056,7 +1060,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
         ESTADO_RENDER["finalizado"] = False
 
         try:
-            video_editor.compilar_videos_terminados(lista_videos=videos, ruta_salida=salida, formato=formato, transicion=transicion, duracion_transicion=duracion_transicion)
+            video_editor.compilar_videos_terminados(lista_videos=videos, ruta_salida=salida, formato=formato, transicion=transicion, duracion_transicion=duracion_transicion, encuadre=encuadre)
             ESTADO_RENDER["progreso"] = 100
             ESTADO_RENDER["mensaje"] = "Compilación completada exitosamente"
             ESTADO_RENDER["logs"].append(f"🎉 Video compilado generado: {salida.resolve()}")

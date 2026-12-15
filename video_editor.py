@@ -1134,16 +1134,18 @@ def procesar_escena(
     volumen_voz: float = 1.0,
     ancho: int = ANCHO_DEFECTO,
     alto: int = ALTO_DEFECTO,
-    estilo_texto: Optional[Dict[str, Any]] = None
+    estilo_texto: Optional[Dict[str, Any]] = None,
+    encuadre: str = "cover"
 ):
     """
     Procesa una única escena (video MP4 o imagen estática JPG/PNG/WEBP):
     1. Si es imagen, la convierte a video de la duración deseada (o la de su narración)
        aplicando efectos de cámara Ken Burns (zoom_in, zoom_out, zoom_in_fast, pan_left, pan_right).
     2. Si es video y tiene efecto de zoom/paneo, aplica el movimiento suave sobre el video.
-    3. Si la narración es más larga, extiende el último frame con tpad (videos) o alarga el zoompan (imágenes).
-    4. Coloca el texto en pantalla con el estilo personalizado (color, fondo, negrita, fuente, tamaño, posición).
-    5. Mezcla el audio garantizando resolución exacta (ancho x alto) a 24 fps.
+    3. Ajusta el encuadre ('cover' llenar sin bordes, 'blur' fondo difuminado, 'contain' ajustar con bordes).
+    4. Si la narración es más larga, extiende el último frame con tpad (videos) o alarga el zoompan (imágenes).
+    5. Coloca el texto en pantalla con el estilo personalizado (color, fondo, negrita, fuente, tamaño, posición).
+    6. Mezcla el audio garantizando resolución exacta (ancho x alto) a 24 fps.
     """
     ruta_v = detalle["ruta_video"]
     ruta_a = detalle["ruta_audio"]
@@ -1152,12 +1154,17 @@ def procesar_escena(
     texto_pantalla = detalle.get("texto_pantalla", "")
     es_img = bool(detalle.get("es_imagen", es_imagen(ruta_v)))
     efecto = str(detalle.get("efecto", "none") or "none").strip()
+    modo_encuadre = str(encuadre or "cover").lower().strip()
+    if modo_encuadre not in ("cover", "blur", "contain"):
+        modo_encuadre = "cover"
 
     dur_base = max(0.2, float(detalle.get("duracion_video", 5.0)))
     dur_escena = max(0.5, dur_base + ext)
 
     video_filters = []
+    post_filters = []
     video_input_args = []
+    usar_fondo_blur = False
 
     if es_img:
         total_frames = max(1, int(round(dur_escena * FPS_DEFECTO)))
@@ -1180,9 +1187,14 @@ def procesar_escena(
                 zp = f"zoompan=z='1.18':x='(iw-iw/zoom)*(1-on/{total_frames})':y='ih/2-(ih/zoom/2)':d={total_frames}:s={ancho}x{alto}:fps={FPS_DEFECTO}"
             video_filters.append(zp)
         else:
-            # Imagen fija sin efecto -> loop directo a 24fps
+            # Imagen fija sin efecto -> loop directo a 24fps respetando el modo de encuadre
             video_input_args = ["-loop", "1", "-framerate", str(FPS_DEFECTO), "-t", f"{dur_escena:.3f}", "-i", str(ruta_v)]
-            video_filters.append(f"scale={ancho}:{alto}:force_original_aspect_ratio=decrease,pad={ancho}:{alto}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={FPS_DEFECTO}")
+            if modo_encuadre == "blur":
+                usar_fondo_blur = True
+            elif modo_encuadre == "contain":
+                video_filters.append(f"scale={ancho}:{alto}:force_original_aspect_ratio=decrease,pad={ancho}:{alto}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={FPS_DEFECTO}")
+            else:  # cover (por defecto: llena la pantalla igual que la vista previa)
+                video_filters.append(f"scale={ancho}:{alto}:force_original_aspect_ratio=increase,crop={ancho}:{alto},setsar=1,fps={FPS_DEFECTO}")
     else:
         video_input_args = ["-i", str(ruta_v)]
         if efecto in ("zoom_in", "zoom_out", "zoom_in_fast", "pan_left", "pan_right"):
@@ -1202,10 +1214,19 @@ def procesar_escena(
             else:  # pan_left
                 video_filters.append(f"scale=w='trunc(iw*1.16/2)*2':h=-2,crop={ancho}:{alto}:x='(iw-{ancho})*(1-min(t/{dur_safe:.3f},1))':y='(ih-{alto})/2'")
         else:
-            # Video estándar sin efecto de movimiento
-            video_filters.append(f"scale={ancho}:{alto}:force_original_aspect_ratio=decrease,pad={ancho}:{alto}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={FPS_DEFECTO}")
-            if ext > 0.0:
-                video_filters.append(f"tpad=stop_mode=clone:stop_duration={ext:.3f}")
+            # Video estándar sin efecto de movimiento respetando el modo de encuadre
+            if modo_encuadre == "blur":
+                usar_fondo_blur = True
+                if ext > 0.0:
+                    post_filters.append(f"tpad=stop_mode=clone:stop_duration={ext:.3f}")
+            elif modo_encuadre == "contain":
+                video_filters.append(f"scale={ancho}:{alto}:force_original_aspect_ratio=decrease,pad={ancho}:{alto}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={FPS_DEFECTO}")
+                if ext > 0.0:
+                    video_filters.append(f"tpad=stop_mode=clone:stop_duration={ext:.3f}")
+            else:  # cover (por defecto: llena toda la pantalla sin bordes negros, 100% fiel a la vista previa)
+                video_filters.append(f"scale={ancho}:{alto}:force_original_aspect_ratio=increase,crop={ancho}:{alto},setsar=1,fps={FPS_DEFECTO}")
+                if ext > 0.0:
+                    video_filters.append(f"tpad=stop_mode=clone:stop_duration={ext:.3f}")
 
     # 3. Filtro drawtext para texto en pantalla personalizable
     if not sin_texto and texto_pantalla and texto_pantalla.strip():
@@ -1216,9 +1237,24 @@ def procesar_escena(
             alto=alto,
             estilo_texto=estilo_texto
         )
-        video_filters.append(filtro_texto)
+        if usar_fondo_blur:
+            post_filters.append(filtro_texto)
+        else:
+            video_filters.append(filtro_texto)
 
-    v_filter_str = ",".join(video_filters)
+    if usar_fondo_blur:
+        etiqueta_blur_out = "vbase" if post_filters else "outv"
+        v_graph_str = (
+            f"[0:v]split=2[vbg][vfg];"
+            f"[vbg]scale={ancho}:{alto}:force_original_aspect_ratio=increase,crop={ancho}:{alto},boxblur=24:4,setsar=1[vbgb];"
+            f"[vfg]scale={ancho}:{alto}:force_original_aspect_ratio=decrease,setsar=1[vfgb];"
+            f"[vbgb][vfgb]overlay=(W-w)/2:(H-h)/2,fps={FPS_DEFECTO}[{etiqueta_blur_out}]"
+        )
+        if post_filters:
+            v_graph_str += f";[vbase]{','.join(post_filters)}[outv]"
+    else:
+        v_filter_str = ",".join(video_filters)
+        v_graph_str = f"[0:v]{v_filter_str}[outv]"
 
     # Construcción de la mezcla de audio profesional
     tiene_narracion_valida = (ruta_a is not None and Path(ruta_a).is_file() and volumen_voz > 0.0)
@@ -1228,32 +1264,32 @@ def procesar_escena(
     if volumen_video <= 0.0 or es_img:
         if tiene_narracion_valida:
             inputs = [*video_input_args, "-i", str(ruta_a)]
-            filter_complex = f"[0:v]{v_filter_str}[outv];[1:a]volume={volumen_voz:.2f},aresample=44100,aformat=channel_layouts=stereo,apad=whole_dur={dur_escena:.3f},atrim=0:{dur_escena:.3f}[outa]"
+            filter_complex = f"{v_graph_str};[1:a]volume={volumen_voz:.2f},aresample=44100,aformat=channel_layouts=stereo,apad=whole_dur={dur_escena:.3f},atrim=0:{dur_escena:.3f}[outa]"
         else:
             inputs = [*video_input_args]
-            filter_complex = f"[0:v]{v_filter_str}[outv];anullsrc=channel_layout=stereo:sample_rate=44100:d={dur_escena:.3f}[outa]"
+            filter_complex = f"{v_graph_str};anullsrc=channel_layout=stereo:sample_rate=44100:d={dur_escena:.3f}[outa]"
 
     # Caso 2: Narración desactivada (solo se escucha el video original al volumen indicado)
     elif not tiene_narracion_valida:
         inputs = [*video_input_args]
         if video_con_sonido:
-            filter_complex = f"[0:v]{v_filter_str}[outv];[0:a]volume={volumen_video:.2f},aresample=44100,aformat=channel_layouts=stereo[outa]"
+            filter_complex = f"{v_graph_str};[0:a]volume={volumen_video:.2f},aresample=44100,aformat=channel_layouts=stereo[outa]"
         else:
-            filter_complex = f"[0:v]{v_filter_str}[outv];anullsrc=channel_layout=stereo:sample_rate=44100:d={dur_escena:.3f}[outa]"
+            filter_complex = f"{v_graph_str};anullsrc=channel_layout=stereo:sample_rate=44100:d={dur_escena:.3f}[outa]"
 
     # Caso 3: Mezcla de ambos audios (Narración + Video Original de fondo)
     else:
         inputs = [*video_input_args, "-i", str(ruta_a)]
         if video_con_sonido:
             filter_complex = (
-                f"[0:v]{v_filter_str}[outv];"
+                f"{v_graph_str};"
                 f"[0:a]volume={volumen_video:.2f},aresample=44100,aformat=channel_layouts=stereo[bg];"
                 f"[1:a]volume={volumen_voz:.2f},aresample=44100,aformat=channel_layouts=stereo[voice];"
                 f"[bg][voice]amix=inputs=2:duration=longest:normalize=0[outa]"
             )
         else:
             filter_complex = (
-                f"[0:v]{v_filter_str}[outv];"
+                f"{v_graph_str};"
                 f"[1:a]volume={volumen_voz:.2f},aresample=44100,aformat=channel_layouts=stereo[outa]"
             )
         
@@ -1504,7 +1540,8 @@ def compilar_videos_terminados(
     ruta_salida: Path,
     formato: str = "16:9",
     transicion: str = "fade",
-    duracion_transicion: float = 0.5
+    duracion_transicion: float = 0.5,
+    encuadre: str = "cover"
 ):
     """
     Une N videos terminados en un único video largo, normalizando resolución
@@ -1519,13 +1556,34 @@ def compilar_videos_terminados(
             raise FileNotFoundError(f"No existe el video a compilar: {v}")
             
     ancho, alto = obtener_dimensiones_formato(formato)
+    modo_enc = str(encuadre or "cover").lower().strip()
+    if modo_enc not in ("cover", "blur", "contain"):
+        modo_enc = "cover"
     n = len(lista_videos)
-    print(f"\n📦 Compilando {n} videos en '{ruta_salida.name}' con formato {formato} ({ancho}x{alto})...")
+    print(f"\n📦 Compilando {n} videos en '{ruta_salida.name}' con formato {formato} ({ancho}x{alto}, encuadre: {modo_enc})...")
     ruta_salida.parent.mkdir(parents=True, exist_ok=True)
 
     inputs = []
     for idx, v in enumerate(lista_videos):
         inputs.extend(["-i", str(v)])
+
+    def _filtro_escala_comp(idx_in: int) -> str:
+        if modo_enc == "blur":
+            return (
+                f"[{idx_in}:v]split=2[cbg{idx_in}][cfg{idx_in}];"
+                f"[cbg{idx_in}]scale={ancho}:{alto}:force_original_aspect_ratio=increase,crop={ancho}:{alto},boxblur=24:4,setsar=1[cbgb{idx_in}];"
+                f"[cfg{idx_in}]scale={ancho}:{alto}:force_original_aspect_ratio=decrease,setsar=1[cfgb{idx_in}];"
+                f"[cbgb{idx_in}][cfgb{idx_in}]overlay=(W-w)/2:(H-h)/2,fps={FPS_DEFECTO},format=yuv420p[vin{idx_in}]"
+            )
+        if modo_enc == "contain":
+            return (
+                f"[{idx_in}:v]scale={ancho}:{alto}:force_original_aspect_ratio=decrease,"
+                f"pad={ancho}:{alto}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={FPS_DEFECTO},format=yuv420p[vin{idx_in}]"
+            )
+        return (
+            f"[{idx_in}:v]scale={ancho}:{alto}:force_original_aspect_ratio=increase,"
+            f"crop={ancho}:{alto},setsar=1,fps={FPS_DEFECTO},format=yuv420p[vin{idx_in}]"
+        )
 
     es_corte = (
         n <= 1 or
@@ -1533,12 +1591,16 @@ def compilar_videos_terminados(
         duracion_transicion <= 0
     )
 
-    if es_corte:
-        filter_concat_in = "".join(f"[{i}:v][{i}:a]" for i in range(n))
-        filter_complex = (
-            f"{filter_concat_in}concat=n={n}:v=1:a=1[v][a];"
-            f"[v]scale={ancho}:{alto}:force_original_aspect_ratio=decrease,pad={ancho}:{alto}:(ow-iw)/2:(oh-ih)/2,fps={FPS_DEFECTO}[vout]"
+    scale_filters = []
+    for idx in range(n):
+        scale_filters.append(_filtro_escala_comp(idx))
+        scale_filters.append(
+            f"[{idx}:a]aformat=sample_rates=44100:channel_layouts=stereo[ain{idx}]"
         )
+
+    if es_corte:
+        filter_concat_in = "".join(f"[vin{i}][ain{i}]" for i in range(n))
+        filter_complex = ";".join(scale_filters + [f"{filter_concat_in}concat=n={n}:v=1:a=1[vout][a]"])
         map_v = "[vout]"
     else:
         duraciones = []
@@ -1559,16 +1621,6 @@ def compilar_videos_terminados(
             "smoothleft", "smoothright", "zoomin"
         )
         tipo_xfade = transicion if transicion in transiciones_validas else "fade"
-
-        scale_filters = []
-        for idx in range(n):
-            scale_filters.append(
-                f"[{idx}:v]scale={ancho}:{alto}:force_original_aspect_ratio=decrease,"
-                f"pad={ancho}:{alto}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={FPS_DEFECTO},format=yuv420p[vin{idx}]"
-            )
-            scale_filters.append(
-                f"[{idx}:a]aformat=sample_rates=44100:channel_layouts=stereo[ain{idx}]"
-            )
 
         v_filters = []
         a_filters = []
@@ -1614,11 +1666,8 @@ def compilar_videos_terminados(
     if res.returncode != 0:
         if not es_corte:
             print(f"⚠️ Advertencia con xfade en compilación, reintentando con corte directo...")
-            filter_concat_in = "".join(f"[{i}:v][{i}:a]" for i in range(n))
-            filter_complex_fb = (
-                f"{filter_concat_in}concat=n={n}:v=1:a=1[v][a];"
-                f"[v]scale={ancho}:{alto}:force_original_aspect_ratio=decrease,pad={ancho}:{alto}:(ow-iw)/2:(oh-ih)/2,fps={FPS_DEFECTO}[vout]"
-            )
+            filter_concat_in = "".join(f"[vin{i}][ain{i}]" for i in range(n))
+            filter_complex_fb = ";".join(scale_filters + [f"{filter_concat_in}concat=n={n}:v=1:a=1[vout][a]"])
             cmd_fb = [
                 "ffmpeg", "-y", *inputs,
                 "-filter_complex", filter_complex_fb,
@@ -1781,7 +1830,8 @@ def ejecutar_edicion(
     volumen_musica: Optional[float] = None,
     estilo_texto: Optional[Dict[str, Any]] = None,
     canal_nombre: Optional[str] = None,
-    usar_marca_agua: Optional[bool] = None
+    usar_marca_agua: Optional[bool] = None,
+    encuadre: Optional[str] = None
 ):
     """Ejecuta el pipeline completo de automatización de video."""
     carpeta = Path(carpeta).resolve()
@@ -1796,6 +1846,9 @@ def ejecutar_edicion(
     titulo = datos_guion.get("titulo", "Video Infantil")
     voz = voz_override or datos_guion.get("voz", VOZ_DEFECTO)
     formato_final = formato or datos_guion.get("formato", "9:16")
+    encuadre_final = (encuadre or datos_guion.get("encuadre") or "cover").lower().strip()
+    if encuadre_final not in ("cover", "blur", "contain"):
+        encuadre_final = "cover"
     ancho, alto = obtener_dimensiones_formato(formato_final)
     tipo_transicion = transicion if transicion is not None else datos_guion.get("transicion", "fade")
     dur_transicion = duracion_transicion if duracion_transicion is not None else float(datos_guion.get("duracion_transicion", 0.5))
@@ -1864,7 +1917,8 @@ def ejecutar_edicion(
                 volumen_voz=0.0 if sin_voz else volumen_voz,
                 ancho=ancho,
                 alto=alto,
-                estilo_texto=estilo_texto_final
+                estilo_texto=estilo_texto_final,
+                encuadre=encuadre_final
             )
             print(" [OK]")
             rutas_procesadas.append(salida_temp)
@@ -1908,7 +1962,7 @@ def ejecutar_edicion(
         print("🎉 ¡VIDEO GENERADO EXITOSAMENTE!")
         print(f"📍 Ubicación: {ruta_salida}")
         print(f"⏱️  Duración final: {info_final['duracion']:.2f} segundos")
-        print(f"📐 Formato: {ANCHO_DEFECTO}x{ALTO_DEFECTO} (9:16 vertical), {FPS_DEFECTO} fps")
+        print(f"📐 Formato: {ancho}x{alto} ({formato_final}, encuadre: {encuadre_final}), {FPS_DEFECTO} fps")
         print(f"🎵 Códec Audio: AAC {BITRATE_AUDIO} (Ambiente al 25% + Voz)")
         print("✨ Listo para subir a YouTube Shorts y TikTok.")
         print("=" * 70)
@@ -1956,6 +2010,7 @@ Ejemplos de uso:
     parser.add_argument("--volumen-voz", type=float, default=1.0, help="Volumen de la narración de voz (1.0 = normal, 1.5 = alta)")
     parser.add_argument("--fuente", type=str, default=None, help="Ruta a un archivo de fuente .ttf personalizado")
     parser.add_argument("--formato", type=str, default="9:16", choices=["9:16", "16:9", "16:9-fhd", "1:1"], help="Relación de aspecto: '9:16' (Shorts), '16:9' (YouTube 720p), '16:9-fhd' (YouTube 1080p), '1:1' (Cuadrado)")
+    parser.add_argument("--encuadre", type=str, default="cover", choices=["cover", "blur", "contain"], help="Modo de encuadre: 'cover' (llenar sin bordes), 'blur' (fondo difuminado), 'contain' (ajustar con bordes negros)")
     
     # Gestión de Canales / Espacios de trabajo
     parser.add_argument("--iniciar-proyecto", action="store_true", help="Crea la estructura de carpetas para un nuevo proyecto de canal")
@@ -2025,7 +2080,8 @@ Ejemplos de uso:
         volumen_video=args.volumen_video,
         volumen_voz=args.volumen_voz,
         ruta_fuente=args.fuente,
-        formato=args.formato
+        formato=args.formato,
+        encuadre=args.encuadre
     )
 
 

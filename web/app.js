@@ -19,7 +19,9 @@ const btnAgregarEscena = document.getElementById("btnAgregarEscena");
 const btnComenzarEdicion = document.getElementById("btnComenzarEdicion");
 const contenedorEscenas = document.getElementById("contenedorEscenas");
 const selectFormato = document.getElementById("selectFormato");
+const selectEncuadre = document.getElementById("selectEncuadre");
 const previewMockup = document.getElementById("previewMockup");
+const pantallaPreview = document.getElementById("pantallaPreview");
 const formatoEspecificaciones = document.getElementById("formatoEspecificaciones");
 const compiladorFormato = document.getElementById("compiladorFormato");
 const selectVoz = document.getElementById("selectVoz");
@@ -355,9 +357,12 @@ function renderizarProyecto() {
     selectVoz.value = guion.voz;
   }
 
-  // Establecer formato (9:16, 16:9, etc.)
+  // Establecer formato (9:16, 16:9, etc.) y encuadre (cover, blur, contain)
   if (guion.formato && selectFormato) {
     selectFormato.value = guion.formato;
+  }
+  if (selectEncuadre) {
+    selectEncuadre.value = guion.encuadre || "cover";
   }
   actualizarVistaFormato();
 
@@ -638,6 +643,8 @@ function renderizarProyecto() {
 function actualizarVistaFormato() {
   if (!selectFormato) return;
   const fmt = selectFormato.value;
+  const enc = selectEncuadre ? selectEncuadre.value : "cover";
+
   if (previewMockup) {
     previewMockup.classList.remove("format-16-9", "format-1-1");
     if (fmt === "16:9" || fmt === "16:9-fhd") {
@@ -647,15 +654,28 @@ function actualizarVistaFormato() {
     }
   }
 
+  if (pantallaPreview) {
+    pantallaPreview.classList.remove("fit-contain", "fit-blur");
+    if (enc === "contain") {
+      pantallaPreview.classList.add("fit-contain");
+    } else if (enc === "blur") {
+      pantallaPreview.classList.add("fit-blur");
+    }
+  }
+  const objFit = enc === "cover" ? "cover" : "contain";
+  if (videoPreview) videoPreview.style.objectFit = objFit;
+  if (imagePreview) imagePreview.style.objectFit = objFit;
+
+  const etqEnc = enc === "blur" ? "Fondo difuminado" : (enc === "contain" ? "Ajustar con bordes" : "Pantalla completa");
   if (formatoEspecificaciones) {
     if (fmt === "16:9") {
-      formatoEspecificaciones.textContent = "Horizontal 1280x720 (16:9) @ 24fps • YouTube Normal • H.264 + AAC";
+      formatoEspecificaciones.textContent = `Horizontal 1280x720 (16:9) • ${etqEnc} • 24fps H.264 + AAC`;
     } else if (fmt === "16:9-fhd") {
-      formatoEspecificaciones.textContent = "Horizontal 1920x1080 (16:9 FHD) @ 24fps • YouTube Normal • H.264 + AAC";
+      formatoEspecificaciones.textContent = `Horizontal 1920x1080 (16:9 FHD) • ${etqEnc} • 24fps H.264 + AAC`;
     } else if (fmt === "1:1") {
-      formatoEspecificaciones.textContent = "Cuadrado 1080x1080 (1:1) @ 24fps • Instagram Feed • H.264 + AAC";
+      formatoEspecificaciones.textContent = `Cuadrado 1080x1080 (1:1) • ${etqEnc} • 24fps H.264 + AAC`;
     } else {
-      formatoEspecificaciones.textContent = "Vertical 720x1280 (9:16) @ 24fps • Shorts & TikTok • H.264 + AAC";
+      formatoEspecificaciones.textContent = `Vertical 720x1280 (9:16) • ${etqEnc} • 24fps H.264 + AAC`;
     }
   }
 }
@@ -667,6 +687,15 @@ if (selectFormato) {
     }
     actualizarVistaFormato();
     actualizarLineaTiempo();
+  });
+}
+
+if (selectEncuadre) {
+  selectEncuadre.addEventListener("change", () => {
+    if (datosProyecto && datosProyecto.guion) {
+      datosProyecto.guion.encuadre = selectEncuadre.value;
+    }
+    actualizarVistaFormato();
   });
 }
 
@@ -1721,6 +1750,9 @@ async function guardarGuion(silencioso = false) {
   if (selectFormato) {
     datosProyecto.guion.formato = selectFormato.value;
   }
+  if (selectEncuadre) {
+    datosProyecto.guion.encuadre = selectEncuadre.value;
+  }
   if (selectTransicion) {
     datosProyecto.guion.transicion = selectTransicion.value;
   }
@@ -1908,6 +1940,7 @@ btnComenzarEdicion.addEventListener("click", async () => {
   const volVoz = parseFloat(selectVolumenVoz.value);
   const sinVoz = (checkSinVoz && checkSinVoz.checked) || (volVoz === 0);
   const formatoSeleccionado = selectFormato ? selectFormato.value : "9:16";
+  const encuadreSeleccionado = selectEncuadre ? selectEncuadre.value : "cover";
   const transicionSeleccionada = selectTransicion ? selectTransicion.value : "fade";
   const duracionTransicionSeleccionada = obtenerDuracionTransicion();
   const musicaSeleccionada = datosProyecto ? (datosProyecto.musica_fondo || "") : "";
@@ -1926,6 +1959,7 @@ btnComenzarEdicion.addEventListener("click", async () => {
         volumen_video: volVid,
         volumen_voz: volVoz,
         formato: formatoSeleccionado,
+        encuadre: encuadreSeleccionado,
         transicion: transicionSeleccionada,
         duracion_transicion: duracionTransicionSeleccionada,
         musica_fondo: musicaSeleccionada,
