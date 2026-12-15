@@ -495,10 +495,45 @@ textarea.form-control {
   transition: all 0.2s ease;
 }
 
+.btn-wm-header {
+  padding: 4px 10px !important;
+  font-size: 11px !important;
+  background: rgba(99, 102, 241, 0.16) !important;
+  border: 1px solid rgba(99, 102, 241, 0.45) !important;
+  color: #c7d2fe !important;
+}
+
+.btn-wm-header:hover {
+  background: rgba(99, 102, 241, 0.3) !important;
+  color: #fff !important;
+}
+
 .btn-wm-header.wm-configured {
   background: rgba(16, 185, 129, 0.22) !important;
   border-color: rgba(16, 185, 129, 0.55) !important;
   color: #6ee7b7 !important;
+}
+
+.text-preview-modal-stage {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 92px;
+  padding: 14px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: radial-gradient(circle at center, #1e293b 0%, #0b1120 100%);
+  overflow: hidden;
+}
+
+.preview-texto-modal-sample {
+  text-align: center;
+  max-width: 92%;
+  word-wrap: break-word;
+  border-radius: 8px;
+  line-height: 1.25;
+  transition: all 0.15s ease;
 }
 
 .toggle-control-wm:has(input:checked) {

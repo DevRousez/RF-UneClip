@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>RF-UneClip ( AKDYA )</title>
-    <link rel="stylesheet" href="styles.css?v=5.2" />
+    <link rel="stylesheet" href="styles.css?v=5.3" />
   </head>
   <body>
     <!-- Encabezado Superior -->
@@ -32,14 +32,6 @@
             style="padding: 3px 8px; font-size: 11px"
           >
             📂 Ubicación
-          </button>
-          <button
-            class="btn btn-secondary btn-wm-header"
-            id="btnConfigurarMarcaAgua"
-            title="Configurar logo / marca de agua predeterminada para todos los videos de este canal"
-            style="padding: 3px 8px; font-size: 11px"
-          >
-            🏷️ Marca de Agua
           </button>
           <label for="selectProyecto">Proyecto:</label>
           <select id="selectProyecto">
@@ -104,17 +96,10 @@
           <div class="settings-card settings-card-video">
             <div class="settings-card-header">
               <span class="settings-card-badge">🎬 Ajustes de Video y Efectos</span>
-              <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-                <button type="button" id="btnToggleEstiloTexto" class="btn btn-secondary btn-estilo-texto-toggle" title="Personalizar color, fondo, negrita, tamaño y posición del texto en pantalla">🎨 Estilo Texto</button>
-                <label class="toggle-control toggle-control-wm" id="labelCheckMarcaAgua" title="Mostrar u ocultar el logo / marca de agua de este canal en el video">
-                  <input type="checkbox" id="checkMarcaAgua" />
-                  <span class="toggle-label">🏷️ Logo canal</span>
-                </label>
-                <label class="toggle-control" title="Activar o desactivar títulos y textos sobreimpresos">
-                  <input type="checkbox" id="checkSinTexto" checked />
-                  <span class="toggle-label">📝 Sin texto en pantalla</span>
-                </label>
-              </div>
+              <label class="toggle-control" title="Activar o desactivar títulos y textos sobreimpresos">
+                <input type="checkbox" id="checkSinTexto" checked />
+                <span class="toggle-label">📝 Sin texto en pantalla</span>
+              </label>
             </div>
             <div class="settings-card-body">
               <div class="config-item">
@@ -189,6 +174,18 @@
                   value="0.5"
                   title="Duración en segundos (ej. 0.5)"
                 />
+              </div>
+
+              <div class="config-item">
+                <button type="button" id="btnToggleEstiloTexto" class="btn btn-secondary btn-estilo-texto-toggle" title="Personalizar color, fondo, negrita, tamaño y posición del texto en pantalla">
+                  🎨 Estilo Texto
+                </button>
+              </div>
+
+              <div class="config-item">
+                <button type="button" id="btnConfigurarMarcaAgua" class="btn btn-secondary btn-wm-header" title="Configurar logo / marca personal predeterminada para el canal seleccionado">
+                  🏷️ <span id="textoMarcaPersonalBtn">Marca Personal</span>
+                </button>
               </div>
             </div>
           </div>
@@ -284,78 +281,6 @@
                   <option value="0.20">20% (Suave)</option>
                   <option value="0.10">10% (Muy suave)</option>
                   <option value="0">0% (Apagada)</option>
-                </select>
-              </div>
-            </div>
-          </div>
-
-          <!-- CARD 3 (Desplegable): Estilo de Texto en Pantalla -->
-          <div class="settings-card settings-card-texto" id="panelEstiloTexto" style="display: none;">
-            <div class="settings-card-header">
-              <span class="settings-card-badge">🎨 Estilo de Texto en Pantalla (Vista previa en vivo)</span>
-              <div class="text-presets-row">
-                <button type="button" class="btn-text-preset" data-preset="clasico" title="Amarillo con borde negro">✨ Clásico</button>
-                <button type="button" class="btn-text-preset" data-preset="viral" title="Blanco con fondo negro">🔥 Fondo Negro</button>
-                <button type="button" class="btn-text-preset" data-preset="impacto" title="Blanco con fondo rojo destacado">🚨 Impacto</button>
-                <button type="button" class="btn-text-preset" data-preset="infantil" title="Amarillo con fondo morado alegre">🌈 Infantil</button>
-                <button type="button" class="btn-text-preset" data-preset="limpio" title="Negro con fondo blanco limpio">🤍 Limpio</button>
-              </div>
-            </div>
-            <div class="settings-card-body">
-              <div class="config-item">
-                <label for="selectFuenteTexto">🔤 Estilo:</label>
-                <select id="selectFuenteTexto" class="form-control" style="width: auto; padding: 4px 6px;">
-                  <option value="infantil" selected>Infantil (Comic)</option>
-                  <option value="moderna">Moderna (Segoe)</option>
-                  <option value="impacto">Impacto (Impact)</option>
-                  <option value="clasica">Clásica (Arial)</option>
-                  <option value="elegante">Elegante (Georgia)</option>
-                </select>
-              </div>
-
-              <div class="config-item">
-                <label for="inputColorTexto">🖍️ Color:</label>
-                <input type="color" id="inputColorTexto" class="color-picker-mini" value="#FFE500" title="Color del texto" />
-              </div>
-
-              <div class="config-item">
-                <button type="button" id="btnNegritaTexto" class="btn-style-toggle active" title="Activar / Desactivar Negrita"><b>B</b></button>
-                <label class="toggle-control" style="padding: 2px 6px;" title="Agregar contorno oscuro al texto para mayor legibilidad">
-                  <input type="checkbox" id="checkBordeTexto" checked />
-                  <span class="toggle-label" style="font-size: 11px;">Contorno</span>
-                </label>
-              </div>
-
-              <div class="config-item">
-                <label class="toggle-control" style="padding: 2px 6px;" title="Activar caja de fondo detrás del texto para destacarlo">
-                  <input type="checkbox" id="checkFondoTexto" />
-                  <span class="toggle-label" style="font-size: 11px;">Fondo</span>
-                </label>
-                <input type="color" id="inputColorFondoTexto" class="color-picker-mini" value="#000000" title="Color del fondo del texto" />
-                <select id="selectOpacidadFondoTexto" class="form-control" style="width: auto; padding: 3px 5px; font-size: 11px;" title="Transparencia del fondo">
-                  <option value="0.50">50%</option>
-                  <option value="0.75" selected>75%</option>
-                  <option value="0.90">90%</option>
-                  <option value="1.0">100%</option>
-                </select>
-              </div>
-
-              <div class="config-item">
-                <label for="selectTamanoTexto">📏 Tamaño:</label>
-                <select id="selectTamanoTexto" class="form-control" style="width: auto; padding: 4px 6px;">
-                  <option value="pequeno">Pequeño</option>
-                  <option value="mediano">Mediano</option>
-                  <option value="grande" selected>Grande</option>
-                  <option value="xl">Extra grande</option>
-                </select>
-              </div>
-
-              <div class="config-item">
-                <label for="selectPosicionTexto">📍 Posición:</label>
-                <select id="selectPosicionTexto" class="form-control" style="width: auto; padding: 4px 6px;">
-                  <option value="arriba">⬆️ Arriba</option>
-                  <option value="centro" selected>⏺️ Centro</option>
-                  <option value="abajo">⬇️ Abajo</option>
                 </select>
               </div>
             </div>
@@ -808,6 +733,95 @@
       </div>
     </div>
 
+    <!-- Modal Flotante: Estilo de Texto en Pantalla -->
+    <div class="modal-overlay" id="modalEstiloTexto">
+      <div class="modal-card" style="max-width: 520px;">
+        <h3>🎨 Estilo de Texto en Pantalla</h3>
+        <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 10px;">
+          Elige un estilo rápido o personaliza color, fondo, negrita, tamaño y posición. Los cambios se reflejan en vivo en el visor.
+        </p>
+
+        <div class="text-preview-modal-stage">
+          <div id="previewTextoModal" class="preview-texto-modal-sample">TEXTO DE EJEMPLO</div>
+        </div>
+
+        <div style="margin-bottom: 12px;">
+          <div style="font-size: 11px; font-weight: 700; color: var(--text-muted); margin-bottom: 6px; text-transform: uppercase;">Estilos rápidos (1 clic):</div>
+          <div class="text-presets-row">
+            <button type="button" class="btn-text-preset" data-preset="clasico">✨ Clásico</button>
+            <button type="button" class="btn-text-preset" data-preset="viral">🔥 Fondo Negro</button>
+            <button type="button" class="btn-text-preset" data-preset="impacto">🚨 Impacto Rojo</button>
+            <button type="button" class="btn-text-preset" data-preset="infantil">🌈 Infantil Morado</button>
+            <button type="button" class="btn-text-preset" data-preset="limpio">🤍 Limpio Blanco</button>
+          </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 12px;">
+          <div class="form-group" style="margin: 0;">
+            <label for="selectFuenteTexto">🔤 Tipo de letra:</label>
+            <select id="selectFuenteTexto" class="form-control">
+              <option value="infantil" selected>Infantil (Comic)</option>
+              <option value="moderna">Moderna (Segoe)</option>
+              <option value="impacto">Impacto (Impact)</option>
+              <option value="clasica">Clásica (Arial)</option>
+              <option value="elegante">Elegante (Georgia)</option>
+            </select>
+          </div>
+
+          <div class="form-group" style="margin: 0;">
+            <label for="selectTamanoTexto">📏 Tamaño:</label>
+            <select id="selectTamanoTexto" class="form-control">
+              <option value="pequeno">Pequeño</option>
+              <option value="mediano">Mediano</option>
+              <option value="grande" selected>Grande</option>
+              <option value="xl">Extra grande</option>
+            </select>
+          </div>
+
+          <div class="form-group" style="margin: 0;">
+            <label for="selectPosicionTexto">📍 Posición:</label>
+            <select id="selectPosicionTexto" class="form-control">
+              <option value="arriba">⬆️ Arriba</option>
+              <option value="centro" selected>⏺️ Centro</option>
+              <option value="abajo">⬇️ Abajo</option>
+            </select>
+          </div>
+
+          <div class="form-group" style="margin: 0;">
+            <label>🖍️ Color, Negrita y Contorno:</label>
+            <div style="display: flex; align-items: center; gap: 8px; margin-top: 2px;">
+              <input type="color" id="inputColorTexto" class="color-picker-mini" value="#FFE500" title="Color del texto" />
+              <button type="button" id="btnNegritaTexto" class="btn-style-toggle active" title="Activar / Desactivar Negrita"><b>B</b></button>
+              <label class="toggle-control" style="padding: 3px 8px;">
+                <input type="checkbox" id="checkBordeTexto" checked />
+                <span class="toggle-label" style="font-size: 11px;">Contorno</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-group" style="margin-bottom: 14px; padding: 10px; background: rgba(15, 23, 42, 0.55); border-radius: 8px; border: 1px solid var(--border-color);">
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <label class="toggle-control" style="padding: 3px 8px;">
+              <input type="checkbox" id="checkFondoTexto" />
+              <span class="toggle-label" style="font-size: 12px;">🎨 Fondo destacado</span>
+            </label>
+            <input type="color" id="inputColorFondoTexto" class="color-picker-mini" value="#000000" title="Color del fondo del texto" />
+            <select id="selectOpacidadFondoTexto" class="form-control" style="width: auto; padding: 4px 8px;">
+              <option value="0.50">Opacidad 50%</option>
+              <option value="0.75" selected>Opacidad 75%</option>
+              <option value="0.90">Opacidad 90%</option>
+              <option value="1.0">Opacidad 100%</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-primary" id="btnCerrarModalEstiloTexto">✓ Aplicar y Cerrar</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Inputs ocultos para carga de archivos de video, imagen, audio y marca de agua -->
     <input
       type="file"
@@ -837,6 +851,6 @@
     <!-- Contenedor de notificaciones flotantes (Toast) -->
     <div class="toast-container" id="toastContainer"></div>
 
-    <script src="app.js?v=5.2"></script>
+    <script src="app.js?v=5.3"></script>
   </body>
 </html>

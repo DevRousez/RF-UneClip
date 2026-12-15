@@ -43,7 +43,9 @@ const imagePreview = document.getElementById("imagePreview");
 const screenPlaceholder = document.getElementById("screenPlaceholder");
 const screenOverlayText = document.getElementById("screenOverlayText");
 const btnToggleEstiloTexto = document.getElementById("btnToggleEstiloTexto");
-const panelEstiloTexto = document.getElementById("panelEstiloTexto");
+const modalEstiloTexto = document.getElementById("modalEstiloTexto");
+const btnCerrarModalEstiloTexto = document.getElementById("btnCerrarModalEstiloTexto");
+const previewTextoModal = document.getElementById("previewTextoModal");
 const selectFuenteTexto = document.getElementById("selectFuenteTexto");
 const inputColorTexto = document.getElementById("inputColorTexto");
 const btnNegritaTexto = document.getElementById("btnNegritaTexto");
@@ -142,7 +144,7 @@ const btnEjecutarCompilacion = document.getElementById("btnEjecutarCompilacion")
 
 // Marca de agua por canal
 const btnConfigurarMarcaAgua = document.getElementById("btnConfigurarMarcaAgua");
-const checkMarcaAgua = document.getElementById("checkMarcaAgua");
+const textoMarcaPersonalBtn = document.getElementById("textoMarcaPersonalBtn");
 const watermarkPreview = document.getElementById("watermarkPreview");
 const modalMarcaAgua = document.getElementById("modalMarcaAgua");
 const wmCanalTitulo = document.getElementById("wmCanalTitulo");
@@ -170,27 +172,23 @@ async function inicializar() {
   configurarEventos();
 }
 
-function actualizarUIMarcaAgua(sincronizarCheckbox = true) {
+function actualizarUIMarcaAgua() {
   const wm = marcaAguaCanalActual;
   const tieneLogo = Boolean(wm && wm.existe && wm.url);
+  const activa = tieneLogo && Boolean(wm.activa);
 
   if (btnConfigurarMarcaAgua) {
-    btnConfigurarMarcaAgua.classList.toggle("wm-configured", tieneLogo && wm.activa);
+    btnConfigurarMarcaAgua.classList.toggle("wm-configured", activa);
     btnConfigurarMarcaAgua.title = tieneLogo
-      ? `Marca de agua del canal '${canalActual}': ${wm.archivo} (${wm.activa ? 'Activa por defecto' : 'Inactiva'})`
-      : `Configurar logo / marca de agua predeterminada para '${canalActual}'`;
+      ? `Marca Personal del canal '${canalActual}': ${wm.archivo} (${wm.activa ? 'Activa por defecto' : 'Desactivada'})`
+      : `Configurar Marca Personal / logo predeterminado para '${canalActual}'`;
+  }
+  if (textoMarcaPersonalBtn) {
+    textoMarcaPersonalBtn.textContent = activa ? "Marca Personal ✓" : "Marca Personal";
   }
 
-  if (checkMarcaAgua) {
-    checkMarcaAgua.disabled = !tieneLogo;
-    if (sincronizarCheckbox) {
-      checkMarcaAgua.checked = tieneLogo && Boolean(wm.activa);
-    }
-  }
-
-  const mostrarEnVisor = tieneLogo && (checkMarcaAgua ? checkMarcaAgua.checked : Boolean(wm.activa));
   if (watermarkPreview) {
-    if (mostrarEnVisor) {
+    if (activa) {
       if (watermarkPreview.getAttribute("data-src") !== wm.url) {
         watermarkPreview.setAttribute("data-src", wm.url);
         watermarkPreview.src = wm.url;
@@ -774,6 +772,19 @@ function aplicarEstiloTextoEnVivo() {
   } else {
     screenOverlayText.style.top = "50%";
     screenOverlayText.style.transform = "translate(-50%, -50%)";
+  }
+
+  // Sincronizar también la muestra en vivo dentro del modal de Estilo de Texto
+  if (previewTextoModal) {
+    const txtActual = datosProyecto?.guion?.escenas?.[escenaSeleccionadaIdx]?.texto_pantalla || "TEXTO DE EJEMPLO";
+    previewTextoModal.textContent = txtActual;
+    previewTextoModal.style.fontFamily = screenOverlayText.style.fontFamily;
+    previewTextoModal.style.color = screenOverlayText.style.color;
+    previewTextoModal.style.fontWeight = screenOverlayText.style.fontWeight;
+    previewTextoModal.style.fontSize = screenOverlayText.style.fontSize;
+    previewTextoModal.style.backgroundColor = screenOverlayText.style.backgroundColor;
+    previewTextoModal.style.padding = screenOverlayText.style.padding;
+    previewTextoModal.style.textShadow = screenOverlayText.style.textShadow;
   }
 
   if (datosProyecto && datosProyecto.guion) {
@@ -1824,32 +1835,31 @@ if (checkSinTexto) {
       datosProyecto.guion.sin_texto = checkSinTexto.checked;
     }
     screenOverlayText.textContent = checkSinTexto.checked ? "" : (datosProyecto.guion?.escenas?.[escenaSeleccionadaIdx]?.texto_pantalla || "");
-    if (panelEstiloTexto) {
-      panelEstiloTexto.style.display = checkSinTexto.checked ? "none" : "flex";
-    }
-    if (btnToggleEstiloTexto) {
-      btnToggleEstiloTexto.classList.toggle("active", !checkSinTexto.checked);
-    }
     aplicarEstiloTextoEnVivo();
     actualizarLineaTiempo();
   });
 }
 
-// Panel y controles de Estilo de Texto en Pantalla
-if (btnToggleEstiloTexto && panelEstiloTexto) {
+// Modal flotante de Estilo de Texto en Pantalla
+if (btnToggleEstiloTexto && modalEstiloTexto) {
   btnToggleEstiloTexto.addEventListener("click", () => {
-    const visible = panelEstiloTexto.style.display !== "none";
-    panelEstiloTexto.style.display = visible ? "none" : "flex";
-    btnToggleEstiloTexto.classList.toggle("active", !visible);
-    if (!visible && checkSinTexto && checkSinTexto.checked) {
+    if (checkSinTexto && checkSinTexto.checked) {
       checkSinTexto.checked = false;
       if (datosProyecto && datosProyecto.guion) {
         datosProyecto.guion.sin_texto = false;
         screenOverlayText.textContent = datosProyecto.guion.escenas?.[escenaSeleccionadaIdx]?.texto_pantalla || "";
       }
-      aplicarEstiloTextoEnVivo();
       actualizarLineaTiempo();
     }
+    aplicarEstiloTextoEnVivo();
+    modalEstiloTexto.style.display = "flex";
+  });
+}
+
+if (btnCerrarModalEstiloTexto && modalEstiloTexto) {
+  btnCerrarModalEstiloTexto.addEventListener("click", async () => {
+    modalEstiloTexto.style.display = "none";
+    await guardarGuion(true);
   });
 }
 
@@ -1921,7 +1931,7 @@ btnComenzarEdicion.addEventListener("click", async () => {
         musica_fondo: musicaSeleccionada,
         volumen_musica: volMusica,
         estilo_texto: obtenerEstiloTextoActual(),
-        usar_marca_agua: checkMarcaAgua ? checkMarcaAgua.checked : undefined
+        usar_marca_agua: marcaAguaCanalActual ? Boolean(marcaAguaCanalActual.activa && marcaAguaCanalActual.existe) : false
       })
     });
     const data = await res.json();
@@ -2011,16 +2021,10 @@ function configurarEventos() {
     const canalObj = data.canales.find(c => c.nombre === canalActual);
     if (canalObj) {
       marcaAguaCanalActual = canalObj.marca_agua || null;
-      actualizarUIMarcaAgua(true);
+      actualizarUIMarcaAgua();
       actualizarSelectorProyectos(canalObj.proyectos);
     }
   });
-
-  if (checkMarcaAgua) {
-    checkMarcaAgua.addEventListener("change", () => {
-      actualizarUIMarcaAgua(false);
-    });
-  }
 
   if (btnConfigurarMarcaAgua && modalMarcaAgua) {
     btnConfigurarMarcaAgua.addEventListener("click", async () => {
