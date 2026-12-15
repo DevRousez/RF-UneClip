@@ -71,7 +71,28 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
 
         # 1b. API: Versión del servidor
         if path == "/api/version":
-            self.responder_json({"version": "4.3", "musica_continua": True})
+            self.responder_json({"version": "5.2", "musica_continua": True, "marca_agua_canal": True})
+            return
+
+        # 1c. API: Obtener configuración de marca de agua del canal
+        if path == "/api/marca_agua":
+            params = urllib.parse.parse_qs(url.query)
+            canal = params.get("canal", [""])[0]
+            wm = video_editor.obtener_marca_agua_canal(canal)
+            wm_pub = {k: v for k, v in wm.items() if k != "ruta"}
+            wm_pub["url"] = f"/api/marca_agua_img?canal={urllib.parse.quote(canal)}&t={int(os.path.getmtime(wm['ruta']))}" if wm.get("existe") and wm.get("ruta") else None
+            self.responder_json(wm_pub)
+            return
+
+        # 1d. API: Servir imagen de marca de agua del canal
+        if path == "/api/marca_agua_img":
+            params = urllib.parse.parse_qs(url.query)
+            canal = params.get("canal", [""])[0]
+            wm = video_editor.obtener_marca_agua_canal(canal)
+            if wm.get("existe") and wm.get("ruta") and Path(wm["ruta"]).is_file():
+                self.servir_archivo_local(Path(wm["ruta"]))
+                return
+            self.send_error(404, "Marca de agua no configurada")
             return
 
         # 2. API: Cargar datos de un proyecto
@@ -262,6 +283,54 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
                 self.responder_json({"ok": False, "error": str(e)})
             return
 
+        # 3e. API: Subir logo / marca de agua predeterminada para un canal
+        if path == "/api/marca_agua/subir":
+            self.procesar_subida_marca_agua(longitud)
+            return
+
+        # 3f. API: Guardar ajustes de marca de agua del canal (activa, posición, tamaño, opacidad)
+        if path == "/api/marca_agua/config":
+            cuerpo = json.loads(self.rfile.read(longitud).decode("utf-8"))
+            canal = (cuerpo.get("canal") or "").strip()
+            if not canal:
+                self.responder_json({"ok": False, "error": "Canal obligatorio"})
+                return
+            try:
+                wm = video_editor.guardar_marca_agua_canal(canal, {
+                    "activa": bool(cuerpo.get("activa", True)),
+                    "posicion": cuerpo.get("posicion", "abajo_der"),
+                    "tamano": int(cuerpo.get("tamano", 14)),
+                    "opacidad": float(cuerpo.get("opacidad", 0.80))
+                })
+                wm_pub = {k: v for k, v in wm.items() if k != "ruta"}
+                wm_pub["url"] = f"/api/marca_agua_img?canal={urllib.parse.quote(canal)}&t={int(os.path.getmtime(wm['ruta']))}" if wm.get("existe") and wm.get("ruta") else None
+                self.responder_json({"ok": True, "marca_agua": wm_pub})
+            except Exception as e:
+                self.responder_json({"ok": False, "error": str(e)})
+            return
+
+        # 3g. API: Quitar marca de agua del canal
+        if path == "/api/marca_agua/quitar":
+            cuerpo = json.loads(self.rfile.read(longitud).decode("utf-8"))
+            canal = (cuerpo.get("canal") or "").strip()
+            if not canal:
+                self.responder_json({"ok": False, "error": "Canal obligatorio"})
+                return
+            try:
+                wm_prev = video_editor.obtener_marca_agua_canal(canal)
+                if wm_prev.get("ruta") and Path(wm_prev["ruta"]).is_file():
+                    try:
+                        Path(wm_prev["ruta"]).unlink()
+                    except Exception:
+                        pass
+                wm = video_editor.guardar_marca_agua_canal(canal, {"archivo": "", "activa": False})
+                wm_pub = {k: v for k, v in wm.items() if k != "ruta"}
+                wm_pub["url"] = None
+                self.responder_json({"ok": True, "marca_agua": wm_pub})
+            except Exception as e:
+                self.responder_json({"ok": False, "error": str(e)})
+            return
+
         # 4. API: Comenzar edición
         if path == "/api/comenzar_edicion":
             cuerpo = json.loads(self.rfile.read(longitud).decode("utf-8"))
@@ -278,6 +347,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             musica_fondo = cuerpo.get("musica_fondo")
             volumen_musica = float(cuerpo.get("volumen_musica", 0.35))
             estilo_texto = cuerpo.get("estilo_texto")
+            usar_marca_agua = cuerpo.get("usar_marca_agua")
 
             if ESTADO_RENDER["en_progreso"]:
                 self.responder_json({"ok": False, "error": "Ya hay una edición en progreso"})
@@ -286,7 +356,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             # Iniciar edición en segundo plano
             hilo = threading.Thread(
                 target=self.ejecutar_edicion_en_segundo_plano,
-                args=(canal, proyecto, voz, sin_texto, sin_voz, volumen_video, volumen_voz, formato, transicion, duracion_transicion, musica_fondo, volumen_musica, estilo_texto)
+                args=(canal, proyecto, voz, sin_texto, sin_voz, volumen_video, volumen_voz, formato, transicion, duracion_transicion, musica_fondo, volumen_musica, estilo_texto, usar_marca_agua)
             )
             hilo.daemon = True
             hilo.start()
@@ -447,10 +517,14 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             proyectos = []
             if ruta_c.is_dir():
                 proyectos = [p.name for p in sorted(ruta_c.iterdir()) if p.is_dir() and not p.name.startswith(".")]
+            wm = video_editor.obtener_marca_agua_canal(nombre)
+            wm_pub = {k: v for k, v in wm.items() if k != "ruta"}
+            wm_pub["url"] = f"/api/marca_agua_img?canal={urllib.parse.quote(nombre)}&t={int(os.path.getmtime(wm['ruta']))}" if wm.get("existe") and wm.get("ruta") else None
             canales.append({
                 "nombre": nombre,
                 "ruta": str(ruta_c.resolve()),
-                "proyectos": proyectos
+                "proyectos": proyectos,
+                "marca_agua": wm_pub
             })
         return {"canales": canales}
 
@@ -795,7 +869,73 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
         except Exception as e:
             self.responder_json({"ok": False, "error": str(e)})
 
-    def ejecutar_edicion_en_segundo_plano(self, canal: str, proyecto: str, voz: str, sin_texto: bool, sin_voz: bool = False, volumen_video: float = 0.25, volumen_voz: float = 1.0, formato: str = "9:16", transicion: str = "fade", duracion_transicion: float = 0.5, musica_fondo: Optional[str] = None, volumen_musica: float = 0.35, estilo_texto: Optional[Dict[str, Any]] = None):
+    def procesar_subida_marca_agua(self, longitud: int):
+        """Recibe la imagen del logo / marca de agua predeterminada de un canal."""
+        content_type = self.headers.get("Content-Type", "")
+        if "multipart/form-data" not in content_type:
+            self.responder_json({"ok": False, "error": "Formato inválido"})
+            return
+
+        cuerpo_bytes = self.rfile.read(longitud)
+        boundary_raw = content_type.split("boundary=")[-1].strip()
+        boundary_str = boundary_raw.split(";")[0].strip().strip('"')
+        boundary = boundary_str.encode("utf-8")
+        partes = cuerpo_bytes.split(b"--" + boundary)
+
+        parametros = {}
+        archivo_bytes = None
+        for parte in partes:
+            if b'Content-Disposition: form-data;' in parte:
+                lineas = parte.split(b"\r\n\r\n", 1)
+                cabecera = lineas[0].decode("utf-8", errors="ignore")
+                contenido = lineas[1] if len(lineas) > 1 else b""
+                if contenido.endswith(b"\r\n"):
+                    contenido = contenido[:-2]
+                if 'name="canal"' in cabecera:
+                    parametros["canal"] = contenido.decode("utf-8", errors="ignore").strip()
+                elif 'name="nombre_destino"' in cabecera:
+                    parametros["nombre_destino"] = contenido.decode("utf-8", errors="ignore").strip()
+                elif 'name="archivo"' in cabecera:
+                    archivo_bytes = contenido
+
+        canal = parametros.get("canal")
+        nombre = parametros.get("nombre_destino") or "logo_canal.png"
+        if not canal or archivo_bytes is None or len(archivo_bytes) == 0:
+            self.responder_json({"ok": False, "error": "Datos incompletos al subir marca de agua"})
+            return
+
+        ext = Path(nombre).suffix.lower()
+        if ext not in video_editor.EXTENSIONES_IMAGEN:
+            ext = ".png"
+        nombre_limpio = re.sub(r'[<>:"/\\|?*]', "_", Path(nombre).stem).strip() or "logo_canal"
+        nombre_final = f"{nombre_limpio}{ext}"
+
+        carpeta_canal = video_editor.obtener_ruta_canal(canal)
+        carpeta_wm = carpeta_canal / ".marca_agua"
+        carpeta_wm.mkdir(parents=True, exist_ok=True)
+        # Limpiar logos anteriores del canal para que solo quede el activo
+        for previo in carpeta_wm.iterdir():
+            if previo.is_file():
+                try:
+                    previo.unlink()
+                except Exception:
+                    pass
+
+        ruta_guardar = carpeta_wm / nombre_final
+        try:
+            with open(ruta_guardar, "wb") as f:
+                f.write(archivo_bytes)
+            wm = video_editor.guardar_marca_agua_canal(canal, {
+                "archivo": nombre_final,
+                "activa": True
+            })
+            wm_pub = {k: v for k, v in wm.items() if k != "ruta"}
+            wm_pub["url"] = f"/api/marca_agua_img?canal={urllib.parse.quote(canal)}&t={int(os.path.getmtime(ruta_guardar))}"
+            self.responder_json({"ok": True, "marca_agua": wm_pub})
+        except Exception as e:
+            self.responder_json({"ok": False, "error": str(e)})
+
+    def ejecutar_edicion_en_segundo_plano(self, canal: str, proyecto: str, voz: str, sin_texto: bool, sin_voz: bool = False, volumen_video: float = 0.25, volumen_voz: float = 1.0, formato: str = "9:16", transicion: str = "fade", duracion_transicion: float = 0.5, musica_fondo: Optional[str] = None, volumen_musica: float = 0.35, estilo_texto: Optional[Dict[str, Any]] = None, usar_marca_agua: Optional[bool] = None):
         """Ejecuta el renderizado y actualiza el estado de progreso en vivo."""
         global ESTADO_RENDER
         ESTADO_RENDER["en_progreso"] = True
@@ -849,6 +989,11 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             else:
                 ESTADO_RENDER["logs"].append(f"✨ Transición de escenas: {transicion} con {duracion_transicion:.2f}s de fundido (xfade + acrossfade).")
 
+            wm_cfg = video_editor.obtener_marca_agua_canal(canal)
+            wm_activa = wm_cfg.get("activa", False) if usar_marca_agua is None else bool(usar_marca_agua)
+            if wm_activa and wm_cfg.get("existe"):
+                ESTADO_RENDER["logs"].append(f"🏷️ Marca de agua del canal '{canal}': {wm_cfg['archivo']} ({wm_cfg['posicion']}, {wm_cfg['tamano']}%, opacidad {int(wm_cfg['opacidad']*100)}%).")
+
             # Ejecutar el motor
             video_editor.ejecutar_edicion(
                 carpeta=carpeta_proyecto,
@@ -862,7 +1007,9 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
                 duracion_transicion=duracion_transicion,
                 musica_fondo=musica_fondo,
                 volumen_musica=volumen_musica,
-                estilo_texto=estilo_texto
+                estilo_texto=estilo_texto,
+                canal_nombre=canal,
+                usar_marca_agua=usar_marca_agua
             )
 
             nombre_final = f"{carpeta_proyecto.name} - FINAL.mp4"

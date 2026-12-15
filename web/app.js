@@ -140,6 +140,26 @@ const modalCompilador = document.getElementById("modalCompilador");
 const btnCerrarCompilador = document.getElementById("btnCerrarCompilador");
 const btnEjecutarCompilacion = document.getElementById("btnEjecutarCompilacion");
 
+// Marca de agua por canal
+const btnConfigurarMarcaAgua = document.getElementById("btnConfigurarMarcaAgua");
+const checkMarcaAgua = document.getElementById("checkMarcaAgua");
+const watermarkPreview = document.getElementById("watermarkPreview");
+const modalMarcaAgua = document.getElementById("modalMarcaAgua");
+const wmCanalTitulo = document.getElementById("wmCanalTitulo");
+const wmPreviewImg = document.getElementById("wmPreviewImg");
+const wmPreviewEmpty = document.getElementById("wmPreviewEmpty");
+const btnSubirLogoCanal = document.getElementById("btnSubirLogoCanal");
+const btnQuitarLogoCanal = document.getElementById("btnQuitarLogoCanal");
+const wmActivaDefecto = document.getElementById("wmActivaDefecto");
+const wmPosicion = document.getElementById("wmPosicion");
+const wmTamano = document.getElementById("wmTamano");
+const wmOpacidad = document.getElementById("wmOpacidad");
+const btnCerrarModalWm = document.getElementById("btnCerrarModalWm");
+const btnGuardarConfigWm = document.getElementById("btnGuardarConfigWm");
+const inputArchivoMarcaAgua = document.getElementById("inputArchivoMarcaAgua");
+
+let marcaAguaCanalActual = null;
+
 
 // =============================================================================
 // 1. INICIALIZACIÓN Y CARGA DE DATOS
@@ -150,15 +170,80 @@ async function inicializar() {
   configurarEventos();
 }
 
-async function cargarCanales() {
+function actualizarUIMarcaAgua(sincronizarCheckbox = true) {
+  const wm = marcaAguaCanalActual;
+  const tieneLogo = Boolean(wm && wm.existe && wm.url);
+
+  if (btnConfigurarMarcaAgua) {
+    btnConfigurarMarcaAgua.classList.toggle("wm-configured", tieneLogo && wm.activa);
+    btnConfigurarMarcaAgua.title = tieneLogo
+      ? `Marca de agua del canal '${canalActual}': ${wm.archivo} (${wm.activa ? 'Activa por defecto' : 'Inactiva'})`
+      : `Configurar logo / marca de agua predeterminada para '${canalActual}'`;
+  }
+
+  if (checkMarcaAgua) {
+    checkMarcaAgua.disabled = !tieneLogo;
+    if (sincronizarCheckbox) {
+      checkMarcaAgua.checked = tieneLogo && Boolean(wm.activa);
+    }
+  }
+
+  const mostrarEnVisor = tieneLogo && (checkMarcaAgua ? checkMarcaAgua.checked : Boolean(wm.activa));
+  if (watermarkPreview) {
+    if (mostrarEnVisor) {
+      if (watermarkPreview.getAttribute("data-src") !== wm.url) {
+        watermarkPreview.setAttribute("data-src", wm.url);
+        watermarkPreview.src = wm.url;
+      }
+      watermarkPreview.style.display = "block";
+      watermarkPreview.style.width = `${wm.tamano || 14}%`;
+      watermarkPreview.style.opacity = String(wm.opacidad !== undefined ? wm.opacidad : 0.8);
+
+      const pos = wm.posicion || "abajo_der";
+      watermarkPreview.style.top = pos.startsWith("arriba") ? "3.5%" : "auto";
+      watermarkPreview.style.bottom = pos.startsWith("abajo") ? "3.5%" : "auto";
+      watermarkPreview.style.left = pos.endsWith("izq") ? "3.5%" : "auto";
+      watermarkPreview.style.right = pos.endsWith("der") ? "3.5%" : "auto";
+    } else {
+      watermarkPreview.style.display = "none";
+    }
+  }
+}
+
+function pintarModalMarcaAgua() {
+  const wm = marcaAguaCanalActual || { existe: false, activa: false, posicion: "abajo_der", tamano: 14, opacidad: 0.8 };
+  if (wmCanalTitulo) wmCanalTitulo.textContent = canalActual || "(sin canal)";
+  if (wmPreviewImg && wmPreviewEmpty) {
+    if (wm.existe && wm.url) {
+      wmPreviewImg.src = wm.url;
+      wmPreviewImg.style.display = "block";
+      wmPreviewEmpty.style.display = "none";
+    } else {
+      wmPreviewImg.style.display = "none";
+      wmPreviewEmpty.style.display = "block";
+    }
+  }
+  if (btnQuitarLogoCanal) btnQuitarLogoCanal.style.display = wm.existe ? "inline-flex" : "none";
+  if (wmActivaDefecto) wmActivaDefecto.checked = Boolean(wm.activa);
+  if (wmPosicion) wmPosicion.value = wm.posicion || "abajo_der";
+  if (wmTamano) wmTamano.value = String(wm.tamano || 14);
+  if (wmOpacidad) {
+    const opt = Array.from(wmOpacidad.options).find(o => parseFloat(o.value) === parseFloat(wm.opacidad !== undefined ? wm.opacidad : 0.8));
+    if (opt) wmOpacidad.value = opt.value;
+  }
+}
+
+async function cargarCanales(canalPreferido = null, proyectoPreferido = null) {
   try {
     const res = await fetch("/api/canales");
     const data = await res.json();
-    
+
     selectCanal.innerHTML = "";
     if (!data.canales || data.canales.length === 0) {
       selectCanal.innerHTML = "<option value=''>Sin canales</option>";
       selectProyecto.innerHTML = "<option value=''>Sin proyectos</option>";
+      marcaAguaCanalActual = null;
+      actualizarUIMarcaAgua(true);
       return;
     }
 
@@ -169,14 +254,21 @@ async function cargarCanales() {
       selectCanal.appendChild(opt);
     });
 
-    canalActual = data.canales[0].nombre;
-    actualizarSelectorProyectos(data.canales[0].proyectos);
+    const objetivo = canalPreferido || canalActual;
+    const canalObj = data.canales.find(c => c.nombre === objetivo) || data.canales[0];
+
+    canalActual = canalObj.nombre;
+    selectCanal.value = canalObj.nombre;
+    marcaAguaCanalActual = canalObj.marca_agua || null;
+    actualizarUIMarcaAgua(true);
+
+    actualizarSelectorProyectos(canalObj.proyectos, proyectoPreferido);
   } catch (err) {
     console.error("Error al cargar canales:", err);
   }
 }
 
-function actualizarSelectorProyectos(proyectos) {
+function actualizarSelectorProyectos(proyectos, proyectoPreferido = null) {
   selectProyecto.innerHTML = "";
   if (!proyectos || proyectos.length === 0) {
     selectProyecto.innerHTML = "<option value=''>Sin proyectos</option>";
@@ -192,7 +284,12 @@ function actualizarSelectorProyectos(proyectos) {
     selectProyecto.appendChild(opt);
   });
 
-  proyectoActual = proyectos[0];
+  if (proyectoPreferido && proyectos.includes(proyectoPreferido)) {
+    proyectoActual = proyectoPreferido;
+  } else {
+    proyectoActual = proyectos[0];
+  }
+  selectProyecto.value = proyectoActual;
   cargarProyecto(canalActual, proyectoActual);
 }
 
@@ -1823,7 +1920,8 @@ btnComenzarEdicion.addEventListener("click", async () => {
         duracion_transicion: duracionTransicionSeleccionada,
         musica_fondo: musicaSeleccionada,
         volumen_musica: volMusica,
-        estilo_texto: obtenerEstiloTextoActual()
+        estilo_texto: obtenerEstiloTextoActual(),
+        usar_marca_agua: checkMarcaAgua ? checkMarcaAgua.checked : undefined
       })
     });
     const data = await res.json();
@@ -1912,9 +2010,131 @@ function configurarEventos() {
     const data = await res.json();
     const canalObj = data.canales.find(c => c.nombre === canalActual);
     if (canalObj) {
+      marcaAguaCanalActual = canalObj.marca_agua || null;
+      actualizarUIMarcaAgua(true);
       actualizarSelectorProyectos(canalObj.proyectos);
     }
   });
+
+  if (checkMarcaAgua) {
+    checkMarcaAgua.addEventListener("change", () => {
+      actualizarUIMarcaAgua(false);
+    });
+  }
+
+  if (btnConfigurarMarcaAgua && modalMarcaAgua) {
+    btnConfigurarMarcaAgua.addEventListener("click", async () => {
+      if (!canalActual) {
+        mostrarNotificacion("Selecciona un canal primero.", "info");
+        return;
+      }
+      try {
+        const res = await fetch(`/api/marca_agua?canal=${encodeURIComponent(canalActual)}`);
+        marcaAguaCanalActual = await res.json();
+      } catch (err) {
+        console.warn("Error consultando marca de agua:", err);
+      }
+      pintarModalMarcaAgua();
+      modalMarcaAgua.style.display = "flex";
+    });
+  }
+
+  if (btnCerrarModalWm && modalMarcaAgua) {
+    btnCerrarModalWm.addEventListener("click", () => {
+      modalMarcaAgua.style.display = "none";
+    });
+  }
+
+  if (btnSubirLogoCanal && inputArchivoMarcaAgua) {
+    btnSubirLogoCanal.addEventListener("click", () => {
+      inputArchivoMarcaAgua.click();
+    });
+
+    inputArchivoMarcaAgua.addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      if (!file || !canalActual) return;
+
+      const txtPrev = btnSubirLogoCanal.textContent;
+      btnSubirLogoCanal.textContent = "⏳ Subiendo logo...";
+      btnSubirLogoCanal.disabled = true;
+
+      const fd = new FormData();
+      fd.append("canal", canalActual);
+      fd.append("nombre_destino", file.name);
+      fd.append("archivo", file);
+
+      try {
+        const res = await fetch("/api/marca_agua/subir", { method: "POST", body: fd });
+        const data = await res.json();
+        if (data.ok) {
+          marcaAguaCanalActual = data.marca_agua;
+          pintarModalMarcaAgua();
+          actualizarUIMarcaAgua(true);
+          mostrarNotificacion(`🏷️ Logo predeterminado guardado para '${canalActual}'.`);
+        } else {
+          mostrarNotificacion("Error al subir logo: " + data.error, "error");
+        }
+      } catch (err) {
+        mostrarNotificacion("Error de conexión al subir logo", "error");
+      } finally {
+        btnSubirLogoCanal.textContent = txtPrev;
+        btnSubirLogoCanal.disabled = false;
+        inputArchivoMarcaAgua.value = "";
+      }
+    });
+  }
+
+  if (btnQuitarLogoCanal) {
+    btnQuitarLogoCanal.addEventListener("click", async () => {
+      if (!canalActual) return;
+      try {
+        const res = await fetch("/api/marca_agua/quitar", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ canal: canalActual })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          marcaAguaCanalActual = data.marca_agua;
+          pintarModalMarcaAgua();
+          actualizarUIMarcaAgua(true);
+          mostrarNotificacion(`Marca de agua eliminada de '${canalActual}'.`, "info");
+        }
+      } catch (err) {
+        mostrarNotificacion("Error al quitar logo", "error");
+      }
+    });
+  }
+
+  if (btnGuardarConfigWm) {
+    btnGuardarConfigWm.addEventListener("click", async () => {
+      if (!canalActual) return;
+      try {
+        const res = await fetch("/api/marca_agua/config", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            canal: canalActual,
+            activa: wmActivaDefecto ? wmActivaDefecto.checked : true,
+            posicion: wmPosicion ? wmPosicion.value : "abajo_der",
+            tamano: wmTamano ? parseInt(wmTamano.value) : 14,
+            opacidad: wmOpacidad ? parseFloat(wmOpacidad.value) : 0.8
+          })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          marcaAguaCanalActual = data.marca_agua;
+          actualizarUIMarcaAgua(true);
+          modalMarcaAgua.style.display = "none";
+          mostrarNotificacion(`✓ Marca de agua configurada para el canal '${canalActual}'.`);
+        } else {
+          mostrarNotificacion("Error: " + data.error, "error");
+        }
+      } catch (err) {
+        mostrarNotificacion("Error de conexión al guardar configuración", "error");
+      }
+    });
+  }
 
   selectProyecto.addEventListener("change", (e) => {
     proyectoActual = e.target.value;
@@ -1965,15 +2185,7 @@ function configurarEventos() {
       if (data.ok) {
         modalConfigurarRuta.style.display = "none";
         mostrarNotificacion("✓ Ubicación vinculada correctamente a: " + data.ruta);
-        await cargarCanales();
-        selectCanal.value = canal;
-        canalActual = canal;
-        const resCanales = await fetch("/api/canales");
-        const dataCanales = await resCanales.json();
-        const cObj = dataCanales.canales.find(c => c.nombre === canal);
-        if (cObj) {
-          actualizarSelectorProyectos(cObj.proyectos);
-        }
+        await cargarCanales(canal);
       } else {
         mostrarNotificacion("Error: " + data.error, "error");
       }
@@ -1991,7 +2203,7 @@ function configurarEventos() {
       const data = await res.json();
       nuevoNumeroVideo.value = data.numero || 1;
       nuevaFechaPub.value = data.fecha_sugerida || "22 nov 26";
-      nuevoNombreCorto.value = "pequi ";
+      nuevoNombreCorto.value = (nuevoCanalNombre.value || "").toLowerCase().includes("kids") ? "pequi " : "";
       actualizarPreviewCarpeta();
     } catch (err) {
       console.warn("No se pudo obtener siguiente número:", err);
@@ -2030,13 +2242,9 @@ function configurarEventos() {
       if (data.ok) {
         modalNuevoProyecto.style.display = "none";
         mostrarNotificacion(`✓ Video creado: v${numero} ${nombreCorto}`);
-        await cargarCanales();
-        selectCanal.value = canal;
-        canalActual = canal;
         const nombreProyectoCreado = data.nombre_proyecto || `v${numero} ${nombreCorto} ${fecha}`;
-        selectProyecto.value = nombreProyectoCreado;
-        proyectoActual = nombreProyectoCreado;
-        cargarProyecto(canal, nombreProyectoCreado);
+        // Recargar canales conservando el canal elegido y seleccionando el proyecto recién creado
+        await cargarCanales(canal, nombreProyectoCreado);
       } else {
         mostrarNotificacion("Error: " + data.error, "error");
       }

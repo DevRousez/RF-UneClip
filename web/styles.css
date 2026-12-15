@@ -484,6 +484,52 @@ textarea.form-control {
   display: none;
 }
 
+/* Marca de agua del canal en vivo sobre el visor */
+.screen-watermark {
+  position: absolute;
+  pointer-events: none;
+  z-index: 7;
+  object-fit: contain;
+  height: auto;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.5));
+  transition: all 0.2s ease;
+}
+
+.btn-wm-header.wm-configured {
+  background: rgba(16, 185, 129, 0.22) !important;
+  border-color: rgba(16, 185, 129, 0.55) !important;
+  color: #6ee7b7 !important;
+}
+
+.toggle-control-wm:has(input:checked) {
+  background: rgba(16, 185, 129, 0.18) !important;
+  border-color: rgba(16, 185, 129, 0.5) !important;
+  color: #6ee7b7 !important;
+}
+
+.toggle-control-wm:has(input:checked) .toggle-label {
+  color: #6ee7b7 !important;
+}
+
+.wm-preview-box {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 110px;
+  padding: 14px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  border: 1px dashed var(--border-color);
+  background-image:
+    linear-gradient(45deg, rgba(255,255,255,0.05) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(255,255,255,0.05) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(255,255,255,0.05) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(255,255,255,0.05) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0px;
+  background-color: #111827;
+}
+
 /* Efectos de cámara en vivo en el visor (Ken Burns / Zoom / Paneo) */
 @keyframes kb-zoom-in {
   from { transform: scale(1.0); }

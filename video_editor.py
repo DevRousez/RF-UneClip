@@ -142,6 +142,85 @@ def vincular_ruta_canal(nombre_canal: str, ruta_carpeta: str) -> Path:
     guardar_config(cfg)
     return p
 
+
+def obtener_marca_agua_canal(nombre_canal: str) -> Dict[str, Any]:
+    """
+    Retorna la configuración de marca de agua (logo) predeterminada del canal.
+    El archivo se guarda en '<carpeta_canal>/.marca_agua/<archivo>' para mantenerse
+    aislado de las carpetas de proyectos.
+    """
+    defecto = {
+        "archivo": "",
+        "ruta": None,
+        "existe": False,
+        "activa": False,
+        "posicion": "abajo_der",
+        "tamano": 14,
+        "opacidad": 0.80
+    }
+    if not nombre_canal:
+        return defecto
+
+    cfg = cargar_config()
+    wm_cfg = cfg.get("marcas_agua", {}).get(nombre_canal, {})
+    resultado = dict(defecto)
+    if isinstance(wm_cfg, dict):
+        resultado["archivo"] = str(wm_cfg.get("archivo", "") or "").strip()
+        resultado["activa"] = bool(wm_cfg.get("activa", False))
+        resultado["posicion"] = str(wm_cfg.get("posicion", "abajo_der") or "abajo_der")
+        try:
+            resultado["tamano"] = max(6, min(35, int(wm_cfg.get("tamano", 14))))
+        except Exception:
+            resultado["tamano"] = 14
+        try:
+            resultado["opacidad"] = max(0.1, min(1.0, float(wm_cfg.get("opacidad", 0.80))))
+        except Exception:
+            resultado["opacidad"] = 0.80
+
+    carpeta_canal = obtener_ruta_canal(nombre_canal)
+    carpeta_wm = carpeta_canal / ".marca_agua"
+
+    ruta_hallada = None
+    if resultado["archivo"]:
+        cand = carpeta_wm / resultado["archivo"]
+        if cand.is_file() and cand.stat().st_size > 0:
+            ruta_hallada = cand
+    elif carpeta_wm.is_dir():
+        # Autodetectar si existe un archivo de logo en .marca_agua
+        for f in sorted(carpeta_wm.iterdir()):
+            if f.is_file() and f.suffix.lower() in EXTENSIONES_IMAGEN and f.stat().st_size > 0:
+                ruta_hallada = f
+                resultado["archivo"] = f.name
+                break
+
+    if ruta_hallada:
+        resultado["ruta"] = str(ruta_hallada.resolve())
+        resultado["existe"] = True
+    else:
+        resultado["archivo"] = ""
+        resultado["ruta"] = None
+        resultado["existe"] = False
+
+    return resultado
+
+
+def guardar_marca_agua_canal(nombre_canal: str, datos: Dict[str, Any]) -> Dict[str, Any]:
+    """Guarda en config.json la configuración de marca de agua de un canal."""
+    cfg = cargar_config()
+    if "marcas_agua" not in cfg or not isinstance(cfg["marcas_agua"], dict):
+        cfg["marcas_agua"] = {}
+    actual = cfg["marcas_agua"].get(nombre_canal, {})
+    if not isinstance(actual, dict):
+        actual = {}
+
+    for k in ("archivo", "activa", "posicion", "tamano", "opacidad"):
+        if k in datos and datos[k] is not None:
+            actual[k] = datos[k]
+
+    cfg["marcas_agua"][nombre_canal] = actual
+    guardar_config(cfg)
+    return obtener_marca_agua_canal(nombre_canal)
+
 # Carpeta base por defecto para workspaces / canales:
 def obtener_directorio_canales_defecto() -> Path:
     return (Path(__file__).parent / "canales").resolve()
@@ -1206,16 +1285,19 @@ def ensamblar_video_final(
     duracion_transicion: float = 0.5,
     ruta_musica: Optional[Path] = None,
     volumen_musica: float = 0.35,
-    fade_out_musica: float = 1.5
+    fade_out_musica: float = 1.5,
+    ruta_marca_agua: Optional[Path] = None,
+    config_marca_agua: Optional[Dict[str, Any]] = None,
+    ancho_video: int = ANCHO_DEFECTO,
+    alto_video: int = ALTO_DEFECTO
 ):
     """
     Une todas las escenas procesadas en un único archivo final con las especificaciones
     requeridas (H.264, AAC 128k, +faststart, 24 fps).
     Soporta:
       - Transiciones de fundido cruzado / disolver (xfade para video y acrossfade para audio)
-      - Pista de música / canción continua para todo el video: se recorta automáticamente
-        a la duración exacta del video ensamblado (o hace loop si es más corta) con suave
-        fade-out final y se mezcla con el audio de las escenas sin perder volumen (normalize=0).
+      - Pista de música / canción continua para todo el video (recorte automático + fade-out)
+      - Marca de agua / logo del canal superpuesto de forma fija y limpia sobre el video final.
     """
     ruta_video_final.parent.mkdir(parents=True, exist_ok=True)
     n = len(rutas_escenas_procesadas)
@@ -1226,6 +1308,10 @@ def ensamblar_video_final(
         ruta_musica is not None
         and Path(ruta_musica).is_file()
         and float(volumen_musica) > 0.0
+    )
+    usar_wm = (
+        ruta_marca_agua is not None
+        and Path(ruta_marca_agua).is_file()
     )
 
     inputs = []
@@ -1244,15 +1330,16 @@ def ensamblar_video_final(
         duracion_transicion <= 0
     )
 
+    etiqueta_video_escenas = "v_esc" if usar_wm else "v"
     etiqueta_audio_escenas = "a_esc" if usar_musica else "a"
 
     if es_corte:
         dur_total_video = sum(duraciones)
         if n == 1:
-            filter_base = f"[0:v]copy[v];[0:a]acopy[{etiqueta_audio_escenas}]"
+            filter_base = f"[0:v]copy[{etiqueta_video_escenas}];[0:a]acopy[{etiqueta_audio_escenas}]"
         else:
             filter_concat_in = "".join(f"[{i}:v][{i}:a]" for i in range(n))
-            filter_base = f"{filter_concat_in}concat=n={n}:v=1:a=1[v][{etiqueta_audio_escenas}]"
+            filter_base = f"{filter_concat_in}concat=n={n}:v=1:a=1[{etiqueta_video_escenas}][{etiqueta_audio_escenas}]"
         modo_txt = "Corte directo (concat)"
     else:
         dur = float(duracion_transicion)
@@ -1275,14 +1362,14 @@ def ensamblar_video_final(
 
         offset = duraciones[0] - dur
         dur_acumulada = duraciones[0] + duraciones[1] - dur
-        v_prev = "v" if n == 2 else "v1"
+        v_prev = etiqueta_video_escenas if n == 2 else "v1"
         a_prev = etiqueta_audio_escenas if n == 2 else "a1"
 
         v_filters.append(f"[0:v][1:v]xfade=transition={tipo_xfade}:duration={dur:.3f}:offset={offset:.3f}[{v_prev}]")
         a_filters.append(f"[0:a][1:a]acrossfade=d={dur:.3f}[{a_prev}]")
 
         for i in range(2, n):
-            v_curr = "v" if i == n - 1 else f"v{i}"
+            v_curr = etiqueta_video_escenas if i == n - 1 else f"v{i}"
             a_curr = etiqueta_audio_escenas if i == n - 1 else f"a{i}"
             offset = dur_acumulada - dur
             dur_acumulada += duraciones[i] - dur
@@ -1294,8 +1381,21 @@ def ensamblar_video_final(
         dur_total_video = max(0.5, dur_acumulada)
         filter_base = ";".join(v_filters + a_filters)
 
+    idx_next_input = n
+    idx_musica = None
+    idx_wm = None
+
+    if usar_musica:
+        idx_musica = idx_next_input
+        idx_next_input += 1
+        inputs.extend(["-stream_loop", "-1", "-i", str(ruta_musica)])
+
+    if usar_wm:
+        idx_wm = idx_next_input
+        idx_next_input += 1
+        inputs.extend(["-i", str(ruta_marca_agua)])
+
     def _construir_filtro_musica(dur_objetivo: float) -> str:
-        idx_m = n
         cadena = [
             f"atrim=0:{dur_objetivo:.3f}",
             "asetpts=PTS-STARTPTS",
@@ -1303,25 +1403,50 @@ def ensamblar_video_final(
             "aformat=channel_layouts=stereo",
             f"volume={float(volumen_musica):.2f}"
         ]
-        # Fade-out suave al final para no cortar bruscamente la canción
         if fade_out_musica > 0 and dur_objetivo > 2.5:
             d_fade = min(float(fade_out_musica), dur_objetivo * 0.2)
             st_fade = max(0.0, dur_objetivo - d_fade)
             cadena.append(f"afade=t=out:st={st_fade:.3f}:d={d_fade:.3f}")
         filtro_m = ",".join(cadena)
         return (
-            f"[{idx_m}:a]{filtro_m}[mus];"
+            f"[{idx_musica}:a]{filtro_m}[mus];"
             f"[{etiqueta_audio_escenas}][mus]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a]"
         )
 
+    def _construir_filtro_wm() -> str:
+        wcfg = config_marca_agua or {}
+        tam_pct = max(6, min(35, int(wcfg.get("tamano", 14))))
+        opac = max(0.1, min(1.0, float(wcfg.get("opacidad", 0.80))))
+        pos = str(wcfg.get("posicion", "abajo_der") or "abajo_der")
+
+        ancho_logo = max(40, int(round(ancho_video * (tam_pct / 100.0))))
+        # Asegurar número par para compatibilidad con escaladores YUV
+        ancho_logo = ancho_logo - (ancho_logo % 2)
+        margen = max(16, int(round(min(ancho_video, alto_video) * 0.035)))
+
+        if pos == "arriba_izq":
+            xy = f"x={margen}:y={margen}"
+        elif pos == "arriba_der":
+            xy = f"x=W-w-{margen}:y={margen}"
+        elif pos == "abajo_izq":
+            xy = f"x={margen}:y=H-h-{margen}"
+        else:  # abajo_der
+            xy = f"x=W-w-{margen}:y=H-h-{margen}"
+
+        return (
+            f"[{idx_wm}:v]scale={ancho_logo}:-1,format=rgba,colorchannelmixer=aa={opac:.2f}[wm];"
+            f"[{etiqueta_video_escenas}][wm]overlay={xy}:format=auto[v]"
+        )
+
+    partes_extra = []
     if usar_musica:
-        # -stream_loop -1 asegura que si el video es más largo que la canción, esta se repita;
-        # si la canción es más larga (ej. 3 min vs 100s), atrim + duration=first la recortan exactamente al video.
-        inputs.extend(["-stream_loop", "-1", "-i", str(ruta_musica)])
-        filter_complex = f"{filter_base};{_construir_filtro_musica(dur_total_video)}"
+        partes_extra.append(_construir_filtro_musica(dur_total_video))
         print(f"   🎵 Música continua: '{Path(ruta_musica).name}' al {int(volumen_musica*100)}% (ajustada a {dur_total_video:.1f}s)")
-    else:
-        filter_complex = filter_base
+    if usar_wm:
+        partes_extra.append(_construir_filtro_wm())
+        print(f"   🏷️  Marca de agua aplicada: '{Path(ruta_marca_agua).name}'")
+
+    filter_complex = ";".join([filter_base] + partes_extra)
 
     print(f"   🎬 Uniendo {n} escenas con: {modo_txt}...")
 
@@ -1347,11 +1472,13 @@ def ensamblar_video_final(
         if not es_corte:
             print(f"⚠️ Advertencia con xfade ({res.stderr[-200:].strip()}), reintentando automáticamente con corte directo...")
             filter_concat_in = "".join(f"[{i}:v][{i}:a]" for i in range(n))
-            base_fb = f"{filter_concat_in}concat=n={n}:v=1:a=1[v][{etiqueta_audio_escenas}]"
+            base_fb = f"{filter_concat_in}concat=n={n}:v=1:a=1[{etiqueta_video_escenas}][{etiqueta_audio_escenas}]"
+            extras_fb = []
             if usar_musica:
-                filter_complex_fb = f"{base_fb};{_construir_filtro_musica(sum(duraciones))}"
-            else:
-                filter_complex_fb = base_fb
+                extras_fb.append(_construir_filtro_musica(sum(duraciones)))
+            if usar_wm:
+                extras_fb.append(_construir_filtro_wm())
+            filter_complex_fb = ";".join([base_fb] + extras_fb)
             cmd_fb = [
                 "ffmpeg", "-y", *inputs,
                 "-filter_complex", filter_complex_fb,
@@ -1652,7 +1779,9 @@ def ejecutar_edicion(
     duracion_transicion: Optional[float] = None,
     musica_fondo: Optional[str] = None,
     volumen_musica: Optional[float] = None,
-    estilo_texto: Optional[Dict[str, Any]] = None
+    estilo_texto: Optional[Dict[str, Any]] = None,
+    canal_nombre: Optional[str] = None,
+    usar_marca_agua: Optional[bool] = None
 ):
     """Ejecuta el pipeline completo de automatización de video."""
     carpeta = Path(carpeta).resolve()
@@ -1675,6 +1804,11 @@ def ejecutar_edicion(
     musica_cfg = musica_fondo if musica_fondo is not None else datos_guion.get("musica_fondo")
     ruta_musica = buscar_musica_proyecto(carpeta, musica_cfg)
     vol_musica = float(volumen_musica) if volumen_musica is not None else float(datos_guion.get("volumen_musica", 0.35))
+
+    canal_efectivo = canal_nombre or carpeta.parent.name
+    wm_cfg = obtener_marca_agua_canal(canal_efectivo)
+    activar_wm = wm_cfg.get("activa", False) if usar_marca_agua is None else bool(usar_marca_agua)
+    ruta_wm = Path(wm_cfg["ruta"]) if (activar_wm and wm_cfg.get("existe") and wm_cfg.get("ruta")) else None
     
     # Filtrar solo las escenas marcadas como activas
     todas_escenas = datos_guion.get("escenas", [])
@@ -1751,7 +1885,11 @@ def ejecutar_edicion(
             transicion=tipo_transicion,
             duracion_transicion=dur_transicion,
             ruta_musica=ruta_musica,
-            volumen_musica=vol_musica
+            volumen_musica=vol_musica,
+            ruta_marca_agua=ruta_wm,
+            config_marca_agua=wm_cfg,
+            ancho_video=ancho,
+            alto_video=alto
         )
         
         # También crear una copia o enlace en carpeta / 'salida' / 'video-final.mp4' para compatibilidad

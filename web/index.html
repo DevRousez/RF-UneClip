@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>RF-UneClip ( AKDYA )</title>
-    <link rel="stylesheet" href="styles.css?v=5.1" />
+    <link rel="stylesheet" href="styles.css?v=5.2" />
   </head>
   <body>
     <!-- Encabezado Superior -->
@@ -32,6 +32,14 @@
             style="padding: 3px 8px; font-size: 11px"
           >
             📂 Ubicación
+          </button>
+          <button
+            class="btn btn-secondary btn-wm-header"
+            id="btnConfigurarMarcaAgua"
+            title="Configurar logo / marca de agua predeterminada para todos los videos de este canal"
+            style="padding: 3px 8px; font-size: 11px"
+          >
+            🏷️ Marca de Agua
           </button>
           <label for="selectProyecto">Proyecto:</label>
           <select id="selectProyecto">
@@ -96,8 +104,12 @@
           <div class="settings-card settings-card-video">
             <div class="settings-card-header">
               <span class="settings-card-badge">🎬 Ajustes de Video y Efectos</span>
-              <div style="display: flex; align-items: center; gap: 8px;">
+              <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                 <button type="button" id="btnToggleEstiloTexto" class="btn btn-secondary btn-estilo-texto-toggle" title="Personalizar color, fondo, negrita, tamaño y posición del texto en pantalla">🎨 Estilo Texto</button>
+                <label class="toggle-control toggle-control-wm" id="labelCheckMarcaAgua" title="Mostrar u ocultar el logo / marca de agua de este canal en el video">
+                  <input type="checkbox" id="checkMarcaAgua" />
+                  <span class="toggle-label">🏷️ Logo canal</span>
+                </label>
                 <label class="toggle-control" title="Activar o desactivar títulos y textos sobreimpresos">
                   <input type="checkbox" id="checkSinTexto" checked />
                   <span class="toggle-label">📝 Sin texto en pantalla</span>
@@ -383,6 +395,8 @@
               </div>
               <!-- Capa de texto sobreimpreso en vivo -->
               <div id="screenOverlayText" class="screen-overlay-text">A</div>
+              <!-- Marca de agua / logo del canal en vivo -->
+              <img id="watermarkPreview" class="screen-watermark" alt="Marca de agua del canal" style="display: none;" />
               <!-- Botón flotante Play central -->
               <div id="overlayPlayButton" class="overlay-play-btn" title="Clic para reproducir">▶</div>
             </div>
@@ -724,7 +738,83 @@
       </div>
     </div>
 
-    <!-- Inputs ocultos para carga de archivos de video, imagen y audio -->
+    <!-- Modal Configurar Marca de Agua / Logo del Canal -->
+    <div class="modal-overlay" id="modalMarcaAgua">
+      <div class="modal-card" style="max-width: 480px;">
+        <h3>🏷️ Marca de Agua Predeterminada del Canal</h3>
+        <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px;">
+          Configura un logo propio para el canal <strong id="wmCanalTitulo" style="color: #fff;"></strong>.
+          Se aplicará automáticamente a todos los videos que exportes en este canal (cada canal conserva su propio logo).
+        </p>
+
+        <div class="wm-preview-box" id="wmPreviewBox">
+          <img id="wmPreviewImg" alt="Logo del canal" style="display: none; max-width: 140px; max-height: 90px; object-fit: contain;" />
+          <div id="wmPreviewEmpty" style="font-size: 12px; color: var(--text-dim);">
+            Sin logo configurado para este canal (recomendado PNG transparente)
+          </div>
+        </div>
+
+        <div style="display: flex; gap: 8px; margin-bottom: 14px;">
+          <button type="button" class="btn btn-primary" id="btnSubirLogoCanal" style="flex: 1;">
+            📁 Subir Logo (PNG / JPG / WEBP)
+          </button>
+          <button type="button" class="btn btn-secondary" id="btnQuitarLogoCanal" style="display: none; color: #fca5a5;">
+            🗑️ Quitar
+          </button>
+        </div>
+
+        <div class="form-group" style="margin-bottom: 12px;">
+          <label style="display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; color: #e2e8f0;">
+            <input type="checkbox" id="wmActivaDefecto" checked />
+            <span>✅ Activar marca de agua automáticamente en este canal</span>
+          </label>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-bottom: 14px;">
+          <div class="form-group" style="margin: 0;">
+            <label for="wmPosicion">📍 Esquina:</label>
+            <select id="wmPosicion" class="form-control">
+              <option value="abajo_der" selected>↘️ Abajo Der.</option>
+              <option value="abajo_izq">↙️ Abajo Izq.</option>
+              <option value="arriba_der">↗️ Arriba Der.</option>
+              <option value="arriba_izq">↖️ Arriba Izq.</option>
+            </select>
+          </div>
+          <div class="form-group" style="margin: 0;">
+            <label for="wmTamano">📐 Tamaño:</label>
+            <select id="wmTamano" class="form-control">
+              <option value="10">10% Pequeño</option>
+              <option value="14" selected>14% Mediano</option>
+              <option value="18">18% Grande</option>
+              <option value="22">22% Muy grande</option>
+            </select>
+          </div>
+          <div class="form-group" style="margin: 0;">
+            <label for="wmOpacidad">💧 Opacidad:</label>
+            <select id="wmOpacidad" class="form-control">
+              <option value="0.5">50% Sutil</option>
+              <option value="0.75">75% Equil.</option>
+              <option value="0.8" selected>80% Ideal</option>
+              <option value="0.9">90% Visible</option>
+              <option value="1.0">100% Sólido</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" id="btnCerrarModalWm">Cerrar</button>
+          <button type="button" class="btn btn-primary" id="btnGuardarConfigWm">💾 Guardar para este Canal</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Inputs ocultos para carga de archivos de video, imagen, audio y marca de agua -->
+    <input
+      type="file"
+      id="inputArchivoMarcaAgua"
+      accept="image/png,image/jpeg,image/webp"
+      style="display: none"
+    />
     <input
       type="file"
       id="inputArchivoEscena"
@@ -747,6 +837,6 @@
     <!-- Contenedor de notificaciones flotantes (Toast) -->
     <div class="toast-container" id="toastContainer"></div>
 
-    <script src="app.js?v=5.1"></script>
+    <script src="app.js?v=5.2"></script>
   </body>
 </html>
