@@ -880,13 +880,15 @@ def procesar_audios_escenas(
 def validar_duraciones(
     escenas: List[Dict[str, Any]],
     carpeta_trabajo: Path,
-    rutas_audio: List[Optional[Path]]
+    rutas_audio: List[Optional[Path]],
+    velocidad_video: float = 1.0
 ) -> List[Dict[str, Any]]:
     """
     Compara la duración de cada escena de video contra su audio de narración.
     Si el audio dura más que el video, emite una advertencia clara y calcula
     la extensión necesaria (congelando el último frame) para NO cortar la voz.
     """
+    vel_v = max(0.5, min(2.0, float(velocidad_video or 1.0)))
     print("\n⏱️  Validando duraciones de escenas...")
     detalles = []
 
@@ -901,11 +903,11 @@ def validar_duraciones(
 
         es_img = es_imagen(ruta_video)
         if es_img:
-            dur_v = max(0.5, float(escena.get("duracion", 5.0)))
+            dur_v = max(0.5, float(escena.get("duracion", 5.0)) / vel_v)
             tiene_audio_orig = False
         else:
             info_v = obtener_info_media(ruta_video)
-            dur_v = max(0.2, float(info_v["duracion"]))
+            dur_v = max(0.2, float(info_v["duracion"]) / vel_v)
             tiene_audio_orig = bool(info_v["tiene_audio"])
 
         efecto_escena = str(escena.get("efecto", "none") or "none").strip()
@@ -1135,14 +1137,15 @@ def procesar_escena(
     ancho: int = ANCHO_DEFECTO,
     alto: int = ALTO_DEFECTO,
     estilo_texto: Optional[Dict[str, Any]] = None,
-    encuadre: str = "cover"
+    encuadre: str = "cover",
+    velocidad_video: float = 1.0
 ):
     """
     Procesa una única escena (video MP4 o imagen estática JPG/PNG/WEBP):
     1. Si es imagen, la convierte a video de la duración deseada (o la de su narración)
        aplicando efectos de cámara Ken Burns (zoom_in, zoom_out, zoom_in_fast, pan_left, pan_right).
     2. Si es video y tiene efecto de zoom/paneo, aplica el movimiento suave sobre el video.
-    3. Ajusta el encuadre ('cover' llenar sin bordes, 'blur' fondo difuminado, 'contain' ajustar con bordes).
+    3. Ajusta velocidad (setpts/atempo) y encuadre ('cover', 'blur', 'contain').
     4. Si la narración es más larga, extiende el último frame con tpad (videos) o alarga el zoompan (imágenes).
     5. Coloca el texto en pantalla con el estilo personalizado (color, fondo, negrita, fuente, tamaño, posición).
     6. Mezcla el audio garantizando resolución exacta (ancho x alto) a 24 fps.
@@ -1157,6 +1160,8 @@ def procesar_escena(
     modo_encuadre = str(encuadre or "cover").lower().strip()
     if modo_encuadre not in ("cover", "blur", "contain"):
         modo_encuadre = "cover"
+    vel_v = max(0.5, min(2.0, float(velocidad_video or 1.0)))
+    cambiar_vel_v = (not es_img) and (abs(vel_v - 1.0) > 0.001)
 
     dur_base = max(0.2, float(detalle.get("duracion_video", 5.0)))
     dur_escena = max(0.5, dur_base + ext)
@@ -1199,6 +1204,8 @@ def procesar_escena(
         video_input_args = ["-i", str(ruta_v)]
         if efecto in ("zoom_in", "zoom_out", "zoom_in_fast", "pan_left", "pan_right"):
             # Efecto de cámara suave sobre video
+            if cambiar_vel_v:
+                video_filters.append(f"setpts=PTS/{vel_v:.4f}")
             video_filters.append(f"scale={ancho}:{alto}:force_original_aspect_ratio=increase,crop={ancho}:{alto},setsar=1,fps={FPS_DEFECTO}")
             if ext > 0.0:
                 video_filters.append(f"tpad=stop_mode=clone:stop_duration={ext:.3f}")
@@ -1220,10 +1227,14 @@ def procesar_escena(
                 if ext > 0.0:
                     post_filters.append(f"tpad=stop_mode=clone:stop_duration={ext:.3f}")
             elif modo_encuadre == "contain":
+                if cambiar_vel_v:
+                    video_filters.append(f"setpts=PTS/{vel_v:.4f}")
                 video_filters.append(f"scale={ancho}:{alto}:force_original_aspect_ratio=decrease,pad={ancho}:{alto}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps={FPS_DEFECTO}")
                 if ext > 0.0:
                     video_filters.append(f"tpad=stop_mode=clone:stop_duration={ext:.3f}")
             else:  # cover (por defecto: llena toda la pantalla sin bordes negros, 100% fiel a la vista previa)
+                if cambiar_vel_v:
+                    video_filters.append(f"setpts=PTS/{vel_v:.4f}")
                 video_filters.append(f"scale={ancho}:{alto}:force_original_aspect_ratio=increase,crop={ancho}:{alto},setsar=1,fps={FPS_DEFECTO}")
                 if ext > 0.0:
                     video_filters.append(f"tpad=stop_mode=clone:stop_duration={ext:.3f}")
@@ -1244,8 +1255,9 @@ def procesar_escena(
 
     if usar_fondo_blur:
         etiqueta_blur_out = "vbase" if post_filters else "outv"
+        prefijo_vel = f"setpts=PTS/{vel_v:.4f}," if cambiar_vel_v else ""
         v_graph_str = (
-            f"[0:v]split=2[vbg][vfg];"
+            f"[0:v]{prefijo_vel}split=2[vbg][vfg];"
             f"[vbg]scale={ancho}:{alto}:force_original_aspect_ratio=increase,crop={ancho}:{alto},boxblur=24:4,setsar=1[vbgb];"
             f"[vfg]scale={ancho}:{alto}:force_original_aspect_ratio=decrease,setsar=1[vfgb];"
             f"[vbgb][vfgb]overlay=(W-w)/2:(H-h)/2,fps={FPS_DEFECTO}[{etiqueta_blur_out}]"
@@ -1259,6 +1271,7 @@ def procesar_escena(
     # Construcción de la mezcla de audio profesional
     tiene_narracion_valida = (ruta_a is not None and Path(ruta_a).is_file() and volumen_voz > 0.0)
     video_con_sonido = ((not es_img) and tiene_audio_orig and volumen_video > 0.0)
+    prefijo_atempo_v = f"atempo={vel_v:.4f}," if cambiar_vel_v else ""
 
     # Caso 1: Silenciar el video original por completo (o si es imagen)
     if volumen_video <= 0.0 or es_img:
@@ -1273,7 +1286,7 @@ def procesar_escena(
     elif not tiene_narracion_valida:
         inputs = [*video_input_args]
         if video_con_sonido:
-            filter_complex = f"{v_graph_str};[0:a]volume={volumen_video:.2f},aresample=44100,aformat=channel_layouts=stereo[outa]"
+            filter_complex = f"{v_graph_str};[0:a]{prefijo_atempo_v}volume={volumen_video:.2f},aresample=44100,aformat=channel_layouts=stereo[outa]"
         else:
             filter_complex = f"{v_graph_str};anullsrc=channel_layout=stereo:sample_rate=44100:d={dur_escena:.3f}[outa]"
 
@@ -1283,7 +1296,7 @@ def procesar_escena(
         if video_con_sonido:
             filter_complex = (
                 f"{v_graph_str};"
-                f"[0:a]volume={volumen_video:.2f},aresample=44100,aformat=channel_layouts=stereo[bg];"
+                f"[0:a]{prefijo_atempo_v}volume={volumen_video:.2f},aresample=44100,aformat=channel_layouts=stereo[bg];"
                 f"[1:a]volume={volumen_voz:.2f},aresample=44100,aformat=channel_layouts=stereo[voice];"
                 f"[bg][voice]amix=inputs=2:duration=longest:normalize=0[outa]"
             )
@@ -1326,7 +1339,8 @@ def ensamblar_video_final(
     config_marca_agua: Optional[Dict[str, Any]] = None,
     ancho_video: int = ANCHO_DEFECTO,
     alto_video: int = ALTO_DEFECTO,
-    inicio_musica: float = 0.0
+    inicio_musica: float = 0.0,
+    velocidad_musica: float = 1.0
 ):
     """
     Une todas las escenas procesadas en un único archivo final con las especificaciones
@@ -1423,6 +1437,7 @@ def ensamblar_video_final(
     idx_wm = None
 
     inicio_m = 0.0
+    vel_m = 1.0
     if usar_musica:
         idx_musica = idx_next_input
         idx_next_input += 1
@@ -1430,6 +1445,10 @@ def ensamblar_video_final(
             inicio_m = max(0.0, float(inicio_musica or 0.0))
         except Exception:
             inicio_m = 0.0
+        try:
+            vel_m = max(0.5, min(2.0, float(velocidad_musica or 1.0)))
+        except Exception:
+            vel_m = 1.0
         if inicio_m > 0.0:
             try:
                 info_mus = obtener_info_media(Path(ruta_musica))
@@ -1446,23 +1465,21 @@ def ensamblar_video_final(
         inputs.extend(["-i", str(ruta_marca_agua)])
 
     def _construir_filtro_musica(dur_objetivo: float) -> str:
+        cadena = []
         if inicio_m > 0.0:
-            cadena = [
-                f"atrim=start={inicio_m:.3f}:duration={dur_objetivo:.3f}",
-                "asetpts=PTS-STARTPTS",
-                "aresample=44100",
-                "aformat=channel_layouts=stereo",
-                f"volume={float(volumen_musica):.2f}",
-                "afade=t=in:st=0:d=0.08"
-            ]
-        else:
-            cadena = [
-                f"atrim=0:{dur_objetivo:.3f}",
-                "asetpts=PTS-STARTPTS",
-                "aresample=44100",
-                "aformat=channel_layouts=stereo",
-                f"volume={float(volumen_musica):.2f}"
-            ]
+            cadena.append(f"atrim=start={inicio_m:.3f}")
+            cadena.append("asetpts=PTS-STARTPTS")
+        if abs(vel_m - 1.0) > 0.001:
+            cadena.append(f"atempo={vel_m:.4f}")
+        cadena.extend([
+            f"atrim=0:{dur_objetivo:.3f}",
+            "asetpts=PTS-STARTPTS",
+            "aresample=44100",
+            "aformat=channel_layouts=stereo",
+            f"volume={float(volumen_musica):.2f}"
+        ])
+        if inicio_m > 0.0:
+            cadena.append("afade=t=in:st=0:d=0.08")
         if fade_out_musica > 0 and dur_objetivo > 2.5:
             d_fade = min(float(fade_out_musica), dur_objetivo * 0.2)
             st_fade = max(0.0, dur_objetivo - d_fade)
@@ -1502,7 +1519,8 @@ def ensamblar_video_final(
     if usar_musica:
         partes_extra.append(_construir_filtro_musica(dur_total_video))
         nota_ini = f", iniciando desde {inicio_m:.2f}s" if inicio_m > 0.0 else ""
-        print(f"   🎵 Música continua: '{Path(ruta_musica).name}' al {int(volumen_musica*100)}%{nota_ini} (ajustada a {dur_total_video:.1f}s)")
+        nota_vel = f", velocidad {vel_m:.2f}x" if abs(vel_m - 1.0) > 0.001 else ""
+        print(f"   🎵 Música continua: '{Path(ruta_musica).name}' al {int(volumen_musica*100)}%{nota_ini}{nota_vel} (ajustada a {dur_total_video:.1f}s)")
     if usar_wm:
         partes_extra.append(_construir_filtro_wm())
         print(f"   🏷️  Marca de agua aplicada: '{Path(ruta_marca_agua).name}'")
@@ -1857,7 +1875,9 @@ def ejecutar_edicion(
     canal_nombre: Optional[str] = None,
     usar_marca_agua: Optional[bool] = None,
     encuadre: Optional[str] = None,
-    inicio_musica: Optional[float] = None
+    inicio_musica: Optional[float] = None,
+    velocidad_musica: Optional[float] = None,
+    velocidad_video: Optional[float] = None
 ):
     """Ejecuta el pipeline completo de automatización de video."""
     carpeta = Path(carpeta).resolve()
@@ -1887,6 +1907,14 @@ def ejecutar_edicion(
         inicio_mus = max(0.0, float(inicio_musica if inicio_musica is not None else datos_guion.get("inicio_musica", 0.0) or 0.0))
     except Exception:
         inicio_mus = 0.0
+    try:
+        vel_mus = max(0.5, min(2.0, float(velocidad_musica if velocidad_musica is not None else datos_guion.get("velocidad_musica", 1.0) or 1.0)))
+    except Exception:
+        vel_mus = 1.0
+    try:
+        vel_vid = max(0.5, min(2.0, float(velocidad_video if velocidad_video is not None else datos_guion.get("velocidad_video", 1.0) or 1.0)))
+    except Exception:
+        vel_vid = 1.0
 
     canal_efectivo = canal_nombre or carpeta.parent.name
     wm_cfg = obtener_marca_agua_canal(canal_efectivo)
@@ -1924,7 +1952,7 @@ def ejecutar_edicion(
     rutas_audio = procesar_audios_escenas(escenas, carpeta, voz, sin_voz=(sin_voz or volumen_voz <= 0))
     
     # 4. Validar duraciones
-    detalles_escenas = validar_duraciones(escenas, carpeta, rutas_audio)
+    detalles_escenas = validar_duraciones(escenas, carpeta, rutas_audio, velocidad_video=vel_vid)
     
     # 5. Procesar cada escena individualmente
     carpeta_temp = carpeta / ".temp_procesamiento"
@@ -1949,7 +1977,8 @@ def ejecutar_edicion(
                 ancho=ancho,
                 alto=alto,
                 estilo_texto=estilo_texto_final,
-                encuadre=encuadre_final
+                encuadre=encuadre_final,
+                velocidad_video=vel_vid
             )
             print(" [OK]")
             rutas_procesadas.append(salida_temp)
@@ -1975,7 +2004,8 @@ def ejecutar_edicion(
             config_marca_agua=wm_cfg,
             ancho_video=ancho,
             alto_video=alto,
-            inicio_musica=inicio_mus
+            inicio_musica=inicio_mus,
+            velocidad_musica=vel_mus
         )
         
         # También crear una copia o enlace en carpeta / 'salida' / 'video-final.mp4' para compatibilidad

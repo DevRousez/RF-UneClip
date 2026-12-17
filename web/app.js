@@ -20,6 +20,7 @@ const btnComenzarEdicion = document.getElementById("btnComenzarEdicion");
 const contenedorEscenas = document.getElementById("contenedorEscenas");
 const selectFormato = document.getElementById("selectFormato");
 const selectEncuadre = document.getElementById("selectEncuadre");
+const selectVelocidadVideo = document.getElementById("selectVelocidadVideo");
 const previewMockup = document.getElementById("previewMockup");
 const pantallaPreview = document.getElementById("pantallaPreview");
 const formatoEspecificaciones = document.getElementById("formatoEspecificaciones");
@@ -43,6 +44,8 @@ const btnMarcarPuntoMusica = document.getElementById("btnMarcarPuntoMusica");
 const trimPuntoBtnTexto = document.getElementById("trimPuntoBtnTexto");
 const btnProbarDesdeInicio = document.getElementById("btnProbarDesdeInicio");
 const inputInicioMusica = document.getElementById("inputInicioMusica");
+const selectVelocidadMusica = document.getElementById("selectVelocidadMusica");
+const selectVelocidadVideoModal = document.getElementById("selectVelocidadVideoModal");
 const btnResetInicioMusica = document.getElementById("btnResetInicioMusica");
 const btnCerrarModalRecorte = document.getElementById("btnCerrarModalRecorte");
 const btnAplicarRecorteMusica = document.getElementById("btnAplicarRecorteMusica");
@@ -342,6 +345,30 @@ function obtenerInicioMusica() {
   return Math.round(num * 10) / 10;
 }
 
+function obtenerVelocidadMusica() {
+  const raw = datosProyecto?.guion?.velocidad_musica ?? (selectVelocidadMusica ? selectVelocidadMusica.value : 1.0);
+  const num = parseFloat(raw);
+  if (isNaN(num) || num < 0.5 || num > 2.0) return 1.0;
+  return Math.round(num * 100) / 100;
+}
+
+function obtenerVelocidadVideo() {
+  const raw = selectVelocidadVideo ? selectVelocidadVideo.value : (datosProyecto?.guion?.velocidad_video ?? 1.0);
+  const num = parseFloat(raw);
+  if (isNaN(num) || num < 0.5 || num > 2.0) return 1.0;
+  return Math.round(num * 100) / 100;
+}
+
+function aplicarPitchSeguro(mediaEl, rate) {
+  if (!mediaEl) return;
+  try {
+    if ("preservesPitch" in mediaEl) mediaEl.preservesPitch = true;
+    if ("mozPreservesPitch" in mediaEl) mediaEl.mozPreservesPitch = true;
+    if ("webkitPreservesPitch" in mediaEl) mediaEl.webkitPreservesPitch = true;
+    mediaEl.playbackRate = rate;
+  } catch (e) {}
+}
+
 function formatearTiempoDecimas(segundos) {
   if (isNaN(segundos) || segundos < 0) return "00:00.0";
   const m = Math.floor(segundos / 60);
@@ -350,15 +377,18 @@ function formatearTiempoDecimas(segundos) {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}.${dec}`;
 }
 
-function reproducirMusicaDesde(musicaUrl, inicioSeg, volMus, muted) {
+function reproducirMusicaDesde(musicaUrl, inicioSeg, volMus, muted, velMus = 1.0) {
   if (!musicaPreview) return;
   const inicio = Math.max(0, Number(inicioSeg) || 0);
+  const vel = Math.max(0.5, Math.min(2.0, Number(velMus) || 1.0));
   musicaPreview.volume = Math.min(1, Math.max(0, volMus));
   musicaPreview.muted = Boolean(muted);
+  aplicarPitchSeguro(musicaPreview, vel);
 
   const arrancar = () => {
     const dur = isFinite(musicaPreview.duration) ? musicaPreview.duration : 0;
     const tSeguro = (dur > 0.5 && inicio >= dur) ? Math.max(0, dur - 0.5) : inicio;
+    aplicarPitchSeguro(musicaPreview, vel);
     try {
       musicaPreview.currentTime = tSeguro;
     } catch (e) {}
@@ -379,6 +409,9 @@ function actualizarUIMusica() {
   const musica = datosProyecto ? datosProyecto.musica_fondo : null;
   const durM = datosProyecto ? (datosProyecto.duracion_musica || 0) : 0;
   const inicioM = obtenerInicioMusica();
+  const velM = obtenerVelocidadMusica();
+  const hayAjuste = inicioM > 0 || Math.abs(velM - 1.0) > 0.001;
+
   if (btnAdjuntarMusica && textoMusicaFondo) {
     if (musica) {
       const durTxt = durM > 0 ? ` (${formatearTiempo(durM)})` : "";
@@ -396,9 +429,12 @@ function actualizarUIMusica() {
   }
   if (btnRecortarMusica) {
     btnRecortarMusica.style.display = musica ? "inline-flex" : "none";
-    btnRecortarMusica.classList.toggle("has-trim", Boolean(musica && inicioM > 0));
+    btnRecortarMusica.classList.toggle("has-trim", Boolean(musica && hayAjuste));
     if (textoRecorteMusica) {
-      textoRecorteMusica.textContent = inicioM > 0 ? `Desde ${inicioM.toFixed(1)}s` : "Recortar inicio";
+      const partes = [];
+      if (inicioM > 0) partes.push(`${inicioM.toFixed(1)}s`);
+      if (Math.abs(velM - 1.0) > 0.001) partes.push(`${velM.toFixed(2).replace(/0$/, "")}x`);
+      textoRecorteMusica.textContent = partes.length ? partes.join(" • ") : "Sincronizar";
     }
   }
 }
@@ -411,6 +447,8 @@ function abrirModalRecortarMusica() {
   const musica = datosProyecto.musica_fondo;
   const durM = datosProyecto.duracion_musica || 0;
   const inicioM = obtenerInicioMusica();
+  const velM = obtenerVelocidadMusica();
+  const velV = obtenerVelocidadVideo();
   const musicaUrl = `/media/${encodeURIComponent(canalActual)}/${encodeURIComponent(proyectoActual)}/musica/${encodeURIComponent(musica)}`;
 
   if (trimMusicaNombre) {
@@ -422,6 +460,14 @@ function abrirModalRecortarMusica() {
     if (durM > 1) inputInicioMusica.max = String(Math.max(0, Math.floor((durM - 0.5) * 10) / 10));
     else inputInicioMusica.removeAttribute("max");
   }
+  if (selectVelocidadMusica) {
+    const optVm = Array.from(selectVelocidadMusica.options).find(o => Math.abs(parseFloat(o.value) - velM) < 0.01);
+    selectVelocidadMusica.value = optVm ? optVm.value : "1.0";
+  }
+  if (selectVelocidadVideoModal) {
+    const optVv = Array.from(selectVelocidadVideoModal.options).find(o => Math.abs(parseFloat(o.value) - velV) < 0.01);
+    selectVelocidadVideoModal.value = optVv ? optVv.value : "1.0";
+  }
   if (trimPosicionActual) trimPosicionActual.textContent = `Posición: ${formatearTiempoDecimas(inicioM)}`;
   if (trimPuntoBtnTexto) trimPuntoBtnTexto.textContent = `${inicioM.toFixed(1)}s`;
 
@@ -430,10 +476,12 @@ function abrirModalRecortarMusica() {
       audioRecortePreview.setAttribute("data-src", musicaUrl);
       audioRecortePreview.src = musicaUrl;
       audioRecortePreview.addEventListener("loadedmetadata", () => {
+        aplicarPitchSeguro(audioRecortePreview, velM);
         try { audioRecortePreview.currentTime = inicioM; } catch (e) {}
       }, { once: true });
       audioRecortePreview.load();
     } else {
+      aplicarPitchSeguro(audioRecortePreview, velM);
       try { audioRecortePreview.currentTime = inicioM; } catch (e) {}
     }
   }
@@ -455,16 +503,32 @@ async function aplicarInicioMusica(probarConVideo = false) {
   }
   val = Math.round(val * 10) / 10;
 
+  const velM = selectVelocidadMusica ? parseFloat(selectVelocidadMusica.value) || 1.0 : 1.0;
+  const velV = selectVelocidadVideoModal ? parseFloat(selectVelocidadVideoModal.value) || 1.0 : obtenerVelocidadVideo();
+
   datosProyecto.guion.inicio_musica = val;
+  datosProyecto.guion.velocidad_musica = velM;
+  datosProyecto.guion.velocidad_video = velV;
+  if (selectVelocidadVideo) {
+    const optVv = Array.from(selectVelocidadVideo.options).find(o => Math.abs(parseFloat(o.value) - velV) < 0.01);
+    if (optVv) selectVelocidadVideo.value = optVv.value;
+  }
+  if (videoPreview) aplicarPitchSeguro(videoPreview, velV);
+  if (musicaPreview) aplicarPitchSeguro(musicaPreview, velM);
+
   actualizarUIMusica();
   actualizarLineaTiempo();
   cerrarModalRecortarMusica();
   await guardarGuion(true);
 
-  if (val > 0) {
-    mostrarNotificacion(`✂️ Canción sincronizada: arrancará desde ${val.toFixed(1)}s (${formatearTiempoDecimas(val)}).`);
+  const resumen = [];
+  if (val > 0) resumen.push(`inicio ${val.toFixed(1)}s`);
+  if (Math.abs(velM - 1.0) > 0.001) resumen.push(`canción ${velM}x`);
+  if (Math.abs(velV - 1.0) > 0.001) resumen.push(`video ${velV}x`);
+  if (resumen.length) {
+    mostrarNotificacion(`🎛️ Sincronización guardada: ${resumen.join(" • ")}.`);
   } else {
-    mostrarNotificacion("🎵 Inicio de canción restablecido a 0.0s.", "info");
+    mostrarNotificacion("🎵 Velocidad e inicio restablecidos a valores normales.", "info");
   }
 
   if (probarConVideo) {
@@ -496,6 +560,17 @@ function renderizarProyecto() {
   if (selectEncuadre) {
     selectEncuadre.value = guion.encuadre || "cover";
   }
+  if (selectVelocidadVideo) {
+    const vv = parseFloat(guion.velocidad_video || 1.0);
+    const optVv = Array.from(selectVelocidadVideo.options).find(o => Math.abs(parseFloat(o.value) - vv) < 0.01);
+    selectVelocidadVideo.value = optVv ? optVv.value : "1.0";
+  }
+  if (selectVelocidadMusica) {
+    const vm = parseFloat(guion.velocidad_musica || 1.0);
+    const optVm = Array.from(selectVelocidadMusica.options).find(o => Math.abs(parseFloat(o.value) - vm) < 0.01);
+    selectVelocidadMusica.value = optVm ? optVm.value : "1.0";
+  }
+  if (videoPreview) aplicarPitchSeguro(videoPreview, obtenerVelocidadVideo());
   actualizarVistaFormato();
 
   // Establecer transición y duración si vienen en el guion
@@ -1216,9 +1291,10 @@ function iniciarReproduccionSecuencia() {
     const musica = datosProyecto.musica_fondo;
     const volMus = selectVolumenMusica ? parseFloat(selectVolumenMusica.value) : 0.35;
     const inicioM = obtenerInicioMusica();
+    const velM = obtenerVelocidadMusica();
     if (musica && volMus > 0) {
       const musicaUrl = `/media/${encodeURIComponent(canalActual)}/${encodeURIComponent(proyectoActual)}/musica/${encodeURIComponent(musica)}`;
-      reproducirMusicaDesde(musicaUrl, inicioM, volMus, videoPreview ? videoPreview.muted : false);
+      reproducirMusicaDesde(musicaUrl, inicioM, volMus, videoPreview ? videoPreview.muted : false, velM);
     } else {
       musicaPreview.pause();
       musicaPreview.removeAttribute("src");
@@ -1317,7 +1393,7 @@ async function reproducirPasoSecuencia(idxSecuencia) {
     imagePreview.style.display = "block";
     if (screenPlaceholder) screenPlaceholder.style.display = "none";
 
-    const durBase = Math.max(0.5, parseFloat(escena.duracion !== undefined ? escena.duracion : 5.0));
+    const durBase = Math.max(0.5, parseFloat(escena.duracion !== undefined ? escena.duracion : 5.0) / obtenerVelocidadVideo());
     const durTotal = reproducirAudio ? Math.max(durBase, durAudioReal) : durBase;
     aplicarEfectoPreview(imagePreview, escena.efecto || "none", durTotal, true);
 
@@ -1345,7 +1421,8 @@ async function reproducirPasoSecuencia(idxSecuencia) {
     }
     videoPreview.style.display = "block";
     if (screenPlaceholder) screenPlaceholder.style.display = "none";
-    const durV = datosProyecto.duraciones_video ? (datosProyecto.duraciones_video[escena.video] || 6) : 6;
+    const durV = (datosProyecto.duraciones_video ? (datosProyecto.duraciones_video[escena.video] || 6) : 6) / obtenerVelocidadVideo();
+    aplicarPitchSeguro(videoPreview, obtenerVelocidadVideo());
     aplicarEfectoPreview(videoPreview, escena.efecto || "none", durV, true);
   }
 
@@ -1494,6 +1571,7 @@ function actualizarLineaTiempo() {
   let escenasActivasCount = 0;
   const trans = selectTransicion ? selectTransicion.value : "fade";
   const durTrans = typeof obtenerDuracionTransicion === "function" ? obtenerDuracionTransicion() : 0.5;
+  const velV = obtenerVelocidadVideo();
 
   escenas.forEach((escena, idx) => {
     // Si la escena fue desmarcada, no se añade a la línea de tiempo
@@ -1502,7 +1580,8 @@ function actualizarLineaTiempo() {
     }
     escenasActivasCount++;
 
-    const durV = datosProyecto.duraciones_video ? (datosProyecto.duraciones_video[escena.video] || 10) : 10;
+    const durVBase = datosProyecto.duraciones_video ? (datosProyecto.duraciones_video[escena.video] || 10) : 10;
+    const durV = durVBase / velV;
     
     // Obtener audio real si existe o estimar duración por texto
     const audioExistente = datosProyecto.archivos_audio_existentes ? (datosProyecto.archivos_audio_existentes[idx] || datosProyecto.archivos_audio_existentes[String(idx)]) : null;
@@ -1626,8 +1705,10 @@ function actualizarLineaTiempo() {
     } else {
       clipM.className = "timeline-clip clip-music";
       const inicioM = obtenerInicioMusica();
-      const durDisponible = durM > inicioM ? (durM - inicioM) : durM;
-      let notaInicio = inicioM > 0 ? ` • ✂️ Inicia en ${inicioM.toFixed(1)}s` : "";
+      const velM = obtenerVelocidadMusica();
+      const durDisponible = (durM > inicioM ? (durM - inicioM) : durM) / velM;
+      let notaInicio = inicioM > 0 ? ` • ✂️ Inicia ${inicioM.toFixed(1)}s` : "";
+      let notaVel = Math.abs(velM - 1.0) > 0.001 ? ` • 🎚️ ${velM}x` : "";
       let notaAjuste = "";
       if (durM > 0 && duracionTotal > 0) {
         if (durDisponible > duracionTotal + 1) {
@@ -1638,8 +1719,12 @@ function actualizarLineaTiempo() {
           notaAjuste = ` • ✓ Duración exacta (${formatearTiempo(durDisponible)})`;
         }
       }
-      clipM.innerHTML = `<span>🎵 Canción continua: ${musica}${notaInicio}${notaAjuste}</span><span class="clip-badge">✂️ ${inicioM > 0 ? inicioM.toFixed(1) + "s • " : ""}🔊 ${Math.round(volMus * 100)}%</span>`;
-      clipM.title = `Canción continua: ${musica} (${inicioM > 0 ? "inicia en " + inicioM.toFixed(1) + "s" : "desde 0s"}). Haz clic para recortar el inicio y sincronizarla.`;
+      const tags = [];
+      if (inicioM > 0) tags.push(`${inicioM.toFixed(1)}s`);
+      if (Math.abs(velM - 1.0) > 0.001) tags.push(`${velM}x`);
+      tags.push(`🔊 ${Math.round(volMus * 100)}%`);
+      clipM.innerHTML = `<span>🎵 Canción continua: ${musica}${notaInicio}${notaVel}${notaAjuste}</span><span class="clip-badge">🎛️ ${tags.join(" • ")}</span>`;
+      clipM.title = `Canción continua: ${musica}. Haz clic para recortar inicio o cambiar velocidad.`;
       clipM.addEventListener("click", () => {
         abrirModalRecortarMusica();
       });
@@ -1804,6 +1889,7 @@ if (btnAdjuntarMusica && inputArchivoMusica) {
           if (datosProyecto.guion) {
             datosProyecto.guion.musica_fondo = data.nombre;
             datosProyecto.guion.inicio_musica = 0;
+            datosProyecto.guion.velocidad_musica = 1.0;
           }
         }
         // Si la voz está desactivada y el volumen de música estaba en fondo (35%), subirlo automáticamente a 100% para comodidad
@@ -1847,6 +1933,7 @@ if (btnQuitarMusica) {
           if (datosProyecto.guion) {
             datosProyecto.guion.musica_fondo = "";
             datosProyecto.guion.inicio_musica = 0;
+            datosProyecto.guion.velocidad_musica = 1.0;
           }
         }
         if (musicaPreview) {
@@ -1909,6 +1996,8 @@ async function guardarGuion(silencioso = false) {
     datosProyecto.guion.volumen_musica = parseFloat(selectVolumenMusica.value);
   }
   datosProyecto.guion.inicio_musica = obtenerInicioMusica();
+  datosProyecto.guion.velocidad_musica = obtenerVelocidadMusica();
+  datosProyecto.guion.velocidad_video = obtenerVelocidadVideo();
   datosProyecto.guion.estilo_texto = obtenerEstiloTextoActual();
 
   try {
@@ -2086,6 +2175,8 @@ btnComenzarEdicion.addEventListener("click", async () => {
   const musicaSeleccionada = datosProyecto ? (datosProyecto.musica_fondo || "") : "";
   const volMusica = selectVolumenMusica ? parseFloat(selectVolumenMusica.value) : 0.35;
   const inicioMusicaSeleccionado = obtenerInicioMusica();
+  const velocidadMusicaSeleccionada = obtenerVelocidadMusica();
+  const velocidadVideoSeleccionada = obtenerVelocidadVideo();
 
   try {
     const res = await fetch("/api/comenzar_edicion", {
@@ -2106,6 +2197,8 @@ btnComenzarEdicion.addEventListener("click", async () => {
         musica_fondo: musicaSeleccionada,
         volumen_musica: volMusica,
         inicio_musica: inicioMusicaSeleccionado,
+        velocidad_musica: velocidadMusicaSeleccionada,
+        velocidad_video: velocidadVideoSeleccionada,
         estilo_texto: obtenerEstiloTextoActual(),
         usar_marca_agua: marcaAguaCanalActual ? Boolean(marcaAguaCanalActual.activa && marcaAguaCanalActual.existe) : false
       })
@@ -2639,7 +2732,34 @@ function configurarEventos() {
     });
   }
 
-  // Eventos del Modal de Recorte de Inicio de Canción
+  if (videoPreview) {
+    videoPreview.addEventListener("loadedmetadata", () => {
+      aplicarPitchSeguro(videoPreview, obtenerVelocidadVideo());
+    });
+    videoPreview.addEventListener("play", () => {
+      aplicarPitchSeguro(videoPreview, obtenerVelocidadVideo());
+    });
+  }
+
+  if (selectVelocidadVideo) {
+    selectVelocidadVideo.addEventListener("change", () => {
+      const vv = obtenerVelocidadVideo();
+      if (datosProyecto && datosProyecto.guion) {
+        datosProyecto.guion.velocidad_video = vv;
+      }
+      if (videoPreview) aplicarPitchSeguro(videoPreview, vv);
+      actualizarLineaTiempo();
+      mostrarNotificacion(`⚡ Velocidad de escenas ajustada a ${vv}x (visible en vivo).`, "info");
+    });
+  }
+
+  // Eventos del Modal de Sincronización (Inicio y Velocidad de Canción)
+  if (selectVelocidadMusica) {
+    selectVelocidadMusica.addEventListener("change", () => {
+      const vm = parseFloat(selectVelocidadMusica.value) || 1.0;
+      if (audioRecortePreview) aplicarPitchSeguro(audioRecortePreview, vm);
+    });
+  }
   if (btnRecortarMusica) {
     btnRecortarMusica.addEventListener("click", abrirModalRecortarMusica);
   }
@@ -2669,6 +2789,8 @@ function configurarEventos() {
     btnProbarDesdeInicio.addEventListener("click", () => {
       if (!audioRecortePreview) return;
       const t = Math.max(0, parseFloat(inputInicioMusica ? inputInicioMusica.value : "0") || 0);
+      const vm = selectVelocidadMusica ? parseFloat(selectVelocidadMusica.value) || 1.0 : 1.0;
+      aplicarPitchSeguro(audioRecortePreview, vm);
       try { audioRecortePreview.currentTime = t; } catch (e) {}
       audioRecortePreview.play().catch(() => {});
     });

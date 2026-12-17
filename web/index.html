@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>RF-UneClip ( AKDYA )</title>
-    <link rel="stylesheet" href="styles.css?v=5.7" />
+    <link rel="stylesheet" href="styles.css?v=5.8" />
   </head>
   <body>
     <!-- Encabezado Superior -->
@@ -190,6 +190,26 @@
               </div>
 
               <div class="config-item">
+                <label for="selectVelocidadVideo" title="Acelera o ralentiza las escenas del video para sincronizarlas con el ritmo de la canción">⚡ Velocidad:</label>
+                <select
+                  id="selectVelocidadVideo"
+                  class="form-control"
+                  style="width: auto; padding: 4px 6px; font-weight: 600"
+                >
+                  <option value="0.75">0.75x (Lento)</option>
+                  <option value="0.85">0.85x (Suave)</option>
+                  <option value="0.90">0.90x</option>
+                  <option value="0.95">0.95x</option>
+                  <option value="1.0" selected>1.0x (Normal)</option>
+                  <option value="1.05">1.05x</option>
+                  <option value="1.10">1.10x</option>
+                  <option value="1.15">1.15x</option>
+                  <option value="1.25">1.25x (Rápido)</option>
+                  <option value="1.50">1.50x (Muy rápido)</option>
+                </select>
+              </div>
+
+              <div class="config-item">
                 <button type="button" id="btnToggleEstiloTexto" class="btn btn-secondary btn-estilo-texto-toggle" title="Personalizar color, fondo, negrita, tamaño y posición del texto en pantalla">
                   🎨 Estilo Texto
                 </button>
@@ -300,9 +320,9 @@
                   id="btnRecortarMusica"
                   class="btn btn-secondary btn-music-trim"
                   style="display: none;"
-                  title="Recortar el inicio de la canción para sincronizarla exactamente con la escena 1"
+                  title="Recortar inicio y ajustar velocidad de la canción o video para sincronizarlos perfectamente"
                 >
-                  ✂️ <span id="textoRecorteMusica">Recortar inicio</span>
+                  🎛️ <span id="textoRecorteMusica">Sincronizar</span>
                 </button>
               </div>
             </div>
@@ -844,12 +864,12 @@
       </div>
     </div>
 
-    <!-- Modal Flotante: Recortar Inicio de la Canción (Sincronización) -->
+    <!-- Modal Flotante: Sincronizar Canción (Inicio y Velocidad) -->
     <div class="modal" id="modalRecortarMusica">
-      <div class="modal-content" style="width: 500px; max-width: 94vw;">
-        <h3>✂️ Recortar Inicio de la Canción</h3>
+      <div class="modal-content" style="width: 520px; max-width: 94vw;">
+        <h3>🎛️ Sincronizar Canción y Velocidad</h3>
         <p style="font-size: 12px; color: var(--text-muted); margin-top: -6px;">
-          Si la canción tarda unos segundos en empezar (ej. 6-7s), escúchala abajo, marca el punto exacto donde arranca el ritmo y sincronízala con la Escena 1.
+          Recorta los segundos de silencio al inicio y ajusta la velocidad de la canción (más lenta sin perder el tono) o de las escenas (más rápidas) para sincronizarlas perfectamente.
         </p>
 
         <div class="music-trim-box">
@@ -862,7 +882,7 @@
             <button type="button" class="btn btn-primary" id="btnMarcarPuntoMusica" style="flex: 1; font-size: 12px; padding: 7px 10px;">
               ✂️ Usar punto actual (<span id="trimPuntoBtnTexto">0.0s</span>)
             </button>
-            <button type="button" class="btn btn-secondary" id="btnProbarDesdeInicio" style="font-size: 12px; padding: 7px 10px;" title="Escuchar la canción arrancando exactamente desde el segundo elegido">
+            <button type="button" class="btn btn-secondary" id="btnProbarDesdeInicio" style="font-size: 12px; padding: 7px 10px;" title="Escuchar la canción arrancando desde el segundo y velocidad elegidos">
               ▶ Escuchar corte
             </button>
           </div>
@@ -889,9 +909,43 @@
           </div>
         </div>
 
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+          <div class="form-group" style="margin: 0;">
+            <label for="selectVelocidadMusica">🎚️ Velocidad de la canción:</label>
+            <select id="selectVelocidadMusica" class="form-control" style="font-weight: 600;">
+              <option value="0.75">0.75x (Mucho más lenta)</option>
+              <option value="0.80">0.80x (Más lenta)</option>
+              <option value="0.85">0.85x (Lenta suave)</option>
+              <option value="0.90">0.90x (Un poco lenta)</option>
+              <option value="0.95">0.95x (Ligera pausa)</option>
+              <option value="1.0" selected>1.0x (Original)</option>
+              <option value="1.05">1.05x</option>
+              <option value="1.10">1.10x (Más rápida)</option>
+              <option value="1.15">1.15x</option>
+              <option value="1.25">1.25x (Rápida)</option>
+            </select>
+          </div>
+
+          <div class="form-group" style="margin: 0;">
+            <label for="selectVelocidadVideoModal">⚡ Velocidad de las escenas:</label>
+            <select id="selectVelocidadVideoModal" class="form-control" style="font-weight: 600;">
+              <option value="0.75">0.75x (Lento)</option>
+              <option value="0.85">0.85x (Suave)</option>
+              <option value="0.90">0.90x</option>
+              <option value="0.95">0.95x</option>
+              <option value="1.0" selected>1.0x (Normal)</option>
+              <option value="1.05">1.05x</option>
+              <option value="1.10">1.10x</option>
+              <option value="1.15">1.15x</option>
+              <option value="1.25">1.25x (Rápido)</option>
+              <option value="1.50">1.50x (Muy rápido)</option>
+            </select>
+          </div>
+        </div>
+
         <div class="modal-footer" style="flex-wrap: wrap;">
           <button type="button" class="btn btn-secondary" id="btnCerrarModalRecorte">Cancelar</button>
-          <button type="button" class="btn btn-secondary" id="btnAplicarYProbarVideo" style="border-color: rgba(168,85,247,0.6); color: #e9d5ff;" title="Guarda el recorte y reproduce el video completo sincronizado">
+          <button type="button" class="btn btn-secondary" id="btnAplicarYProbarVideo" style="border-color: rgba(168,85,247,0.6); color: #e9d5ff;" title="Guarda los ajustes y reproduce el video completo sincronizado">
             🎬 Aplicar y Probar con Video
           </button>
           <button type="button" class="btn btn-primary" id="btnAplicarRecorteMusica">✓ Aplicar</button>
@@ -928,6 +982,6 @@
     <!-- Contenedor de notificaciones flotantes (Toast) -->
     <div class="toast-container" id="toastContainer"></div>
 
-    <script src="app.js?v=5.7"></script>
+    <script src="app.js?v=5.8"></script>
   </body>
 </html>
