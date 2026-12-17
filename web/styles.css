@@ -1043,6 +1043,40 @@ textarea.form-control {
   color: #ffffff !important;
 }
 
+.btn-music-trim {
+  padding: 4px 9px !important;
+  font-size: 11px !important;
+  background: rgba(168, 85, 247, 0.14) !important;
+  border: 1px solid rgba(168, 85, 247, 0.45) !important;
+  color: #e9d5ff !important;
+  white-space: nowrap;
+}
+
+.btn-music-trim:hover {
+  background: rgba(168, 85, 247, 0.3) !important;
+  color: #fff !important;
+}
+
+.btn-music-trim.has-trim {
+  background: rgba(245, 158, 11, 0.22) !important;
+  border-color: rgba(245, 158, 11, 0.75) !important;
+  color: #fde68a !important;
+  font-weight: 700;
+}
+
+.music-trim-box {
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(168, 85, 247, 0.35);
+  border-radius: 10px;
+  padding: 12px;
+}
+
+.btn-trim-nudge {
+  padding: 4px 8px !important;
+  font-size: 11px !important;
+  min-width: 38px;
+}
+
 .btn-music-remove {
   padding: 4px 7px !important;
   font-size: 11px !important;

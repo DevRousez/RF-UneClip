@@ -1325,7 +1325,8 @@ def ensamblar_video_final(
     ruta_marca_agua: Optional[Path] = None,
     config_marca_agua: Optional[Dict[str, Any]] = None,
     ancho_video: int = ANCHO_DEFECTO,
-    alto_video: int = ALTO_DEFECTO
+    alto_video: int = ALTO_DEFECTO,
+    inicio_musica: float = 0.0
 ):
     """
     Une todas las escenas procesadas en un único archivo final con las especificaciones
@@ -1421,9 +1422,22 @@ def ensamblar_video_final(
     idx_musica = None
     idx_wm = None
 
+    inicio_m = 0.0
     if usar_musica:
         idx_musica = idx_next_input
         idx_next_input += 1
+        try:
+            inicio_m = max(0.0, float(inicio_musica or 0.0))
+        except Exception:
+            inicio_m = 0.0
+        if inicio_m > 0.0:
+            try:
+                info_mus = obtener_info_media(Path(ruta_musica))
+                dur_cancion = float(info_mus.get("duracion", 0.0))
+                if dur_cancion > 0.5 and inicio_m >= dur_cancion:
+                    inicio_m = max(0.0, dur_cancion - 0.5)
+            except Exception:
+                pass
         inputs.extend(["-stream_loop", "-1", "-i", str(ruta_musica)])
 
     if usar_wm:
@@ -1432,13 +1446,23 @@ def ensamblar_video_final(
         inputs.extend(["-i", str(ruta_marca_agua)])
 
     def _construir_filtro_musica(dur_objetivo: float) -> str:
-        cadena = [
-            f"atrim=0:{dur_objetivo:.3f}",
-            "asetpts=PTS-STARTPTS",
-            "aresample=44100",
-            "aformat=channel_layouts=stereo",
-            f"volume={float(volumen_musica):.2f}"
-        ]
+        if inicio_m > 0.0:
+            cadena = [
+                f"atrim=start={inicio_m:.3f}:duration={dur_objetivo:.3f}",
+                "asetpts=PTS-STARTPTS",
+                "aresample=44100",
+                "aformat=channel_layouts=stereo",
+                f"volume={float(volumen_musica):.2f}",
+                "afade=t=in:st=0:d=0.08"
+            ]
+        else:
+            cadena = [
+                f"atrim=0:{dur_objetivo:.3f}",
+                "asetpts=PTS-STARTPTS",
+                "aresample=44100",
+                "aformat=channel_layouts=stereo",
+                f"volume={float(volumen_musica):.2f}"
+            ]
         if fade_out_musica > 0 and dur_objetivo > 2.5:
             d_fade = min(float(fade_out_musica), dur_objetivo * 0.2)
             st_fade = max(0.0, dur_objetivo - d_fade)
@@ -1477,7 +1501,8 @@ def ensamblar_video_final(
     partes_extra = []
     if usar_musica:
         partes_extra.append(_construir_filtro_musica(dur_total_video))
-        print(f"   🎵 Música continua: '{Path(ruta_musica).name}' al {int(volumen_musica*100)}% (ajustada a {dur_total_video:.1f}s)")
+        nota_ini = f", iniciando desde {inicio_m:.2f}s" if inicio_m > 0.0 else ""
+        print(f"   🎵 Música continua: '{Path(ruta_musica).name}' al {int(volumen_musica*100)}%{nota_ini} (ajustada a {dur_total_video:.1f}s)")
     if usar_wm:
         partes_extra.append(_construir_filtro_wm())
         print(f"   🏷️  Marca de agua aplicada: '{Path(ruta_marca_agua).name}'")
@@ -1831,7 +1856,8 @@ def ejecutar_edicion(
     estilo_texto: Optional[Dict[str, Any]] = None,
     canal_nombre: Optional[str] = None,
     usar_marca_agua: Optional[bool] = None,
-    encuadre: Optional[str] = None
+    encuadre: Optional[str] = None,
+    inicio_musica: Optional[float] = None
 ):
     """Ejecuta el pipeline completo de automatización de video."""
     carpeta = Path(carpeta).resolve()
@@ -1857,6 +1883,10 @@ def ejecutar_edicion(
     musica_cfg = musica_fondo if musica_fondo is not None else datos_guion.get("musica_fondo")
     ruta_musica = buscar_musica_proyecto(carpeta, musica_cfg)
     vol_musica = float(volumen_musica) if volumen_musica is not None else float(datos_guion.get("volumen_musica", 0.35))
+    try:
+        inicio_mus = max(0.0, float(inicio_musica if inicio_musica is not None else datos_guion.get("inicio_musica", 0.0) or 0.0))
+    except Exception:
+        inicio_mus = 0.0
 
     canal_efectivo = canal_nombre or carpeta.parent.name
     wm_cfg = obtener_marca_agua_canal(canal_efectivo)
@@ -1880,7 +1910,8 @@ def ejecutar_edicion(
         print(f"🗣️  Voz seleccionada: {voz} (Volumen: {int(volumen_voz*100)}%)")
     print(f"🔊 Audio ambiente video original: {int(volumen_video*100)}% {'(Silenciado)' if volumen_video <= 0 else ''}")
     if ruta_musica and vol_musica > 0:
-        print(f"🎵 Música de fondo continua: {ruta_musica.name} (Volumen: {int(vol_musica*100)}%)")
+        nota_ini = f", desde {inicio_mus:.2f}s" if inicio_mus > 0 else ""
+        print(f"🎵 Música de fondo continua: {ruta_musica.name} (Volumen: {int(vol_musica*100)}%{nota_ini})")
     print(f"📝 Escenas a procesar: {len(escenas)}")
     print("=" * 70)
     
@@ -1943,7 +1974,8 @@ def ejecutar_edicion(
             ruta_marca_agua=ruta_wm,
             config_marca_agua=wm_cfg,
             ancho_video=ancho,
-            alto_video=alto
+            alto_video=alto,
+            inicio_musica=inicio_mus
         )
         
         # También crear una copia o enlace en carpeta / 'salida' / 'video-final.mp4' para compatibilidad
