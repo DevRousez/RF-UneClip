@@ -1351,6 +1351,10 @@ textarea.form-control {
   align-items: center;
 }
 
+.modal.open {
+  display: flex;
+}
+
 .modal-content {
   background: var(--bg-secondary);
   border: 1px solid var(--border-color);

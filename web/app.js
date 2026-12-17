@@ -437,12 +437,12 @@ function abrirModalRecortarMusica() {
       try { audioRecortePreview.currentTime = inicioM; } catch (e) {}
     }
   }
-  modalRecortarMusica.classList.add("open");
+  modalRecortarMusica.style.display = "flex";
 }
 
 function cerrarModalRecortarMusica() {
   if (audioRecortePreview) audioRecortePreview.pause();
-  if (modalRecortarMusica) modalRecortarMusica.classList.remove("open");
+  if (modalRecortarMusica) modalRecortarMusica.style.display = "none";
 }
 
 async function aplicarInicioMusica(probarConVideo = false) {
