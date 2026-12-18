@@ -966,6 +966,10 @@ def validar_duraciones(
         except Exception:
             ini_mus_escena = 0.0
         try:
+            fin_mus_escena = max(0.0, float(escena.get("fin_musica", 0.0) or 0.0))
+        except Exception:
+            fin_mus_escena = 0.0
+        try:
             vel_mus_escena = max(0.5, min(2.0, float(escena.get("velocidad_musica", 1.0) or 1.0)))
         except Exception:
             vel_mus_escena = 1.0
@@ -973,9 +977,27 @@ def validar_duraciones(
             vol_mus_escena = max(0.0, min(2.0, float(escena.get("volumen_musica", 0.85) if escena.get("volumen_musica") is not None else 0.85)))
         except Exception:
             vol_mus_escena = 0.85
+        ajustar_a_musica = bool(escena.get("ajustar_escena_a_musica", False))
+
+        recorte_dur_video = None
+        if ruta_mus_escena and fin_mus_escena > ini_mus_escena + 0.05 and ajustar_a_musica:
+            dur_tramo = max(0.5, (fin_mus_escena - ini_mus_escena) / vel_mus_escena)
+            dur_objetivo_escena = max(dur_tramo, dur_a)
+            if es_img:
+                dur_v = dur_objetivo_escena
+                extension = 0.0
+            else:
+                if dur_objetivo_escena > dur_v:
+                    extension = max(extension, dur_objetivo_escena - dur_v)
+                elif dur_objetivo_escena < dur_v - 0.05:
+                    recorte_dur_video = dur_objetivo_escena
+                    dur_v = dur_objetivo_escena
+                    extension = 0.0
 
         if ruta_mus_escena and vol_mus_escena > 0:
-            nota_me = f" | 🎵 {ruta_mus_escena.name} (desde {ini_mus_escena:.1f}s, {vel_mus_escena:.2f}x, {int(vol_mus_escena*100)}%)"
+            nota_fin = f"→{fin_mus_escena:.1f}s" if fin_mus_escena > ini_mus_escena + 0.05 else "→fin"
+            nota_aj = " [ajusta escena]" if (ajustar_a_musica and fin_mus_escena > ini_mus_escena + 0.05) else ""
+            nota_me = f" | 🎵 {ruta_mus_escena.name} ({ini_mus_escena:.1f}s{nota_fin}, {vel_mus_escena:.2f}x, {int(vol_mus_escena*100)}%){nota_aj}"
             print(f"      {nota_me}")
 
         detalles.append({
@@ -985,12 +1007,14 @@ def validar_duraciones(
             "duracion_video": dur_v,
             "duracion_audio": dur_a,
             "extension_necesaria": extension,
+            "recorte_duracion_video": recorte_dur_video,
             "tiene_audio_original": tiene_audio_orig,
             "texto_pantalla": escena.get("texto_pantalla", ""),
             "es_imagen": es_img,
             "efecto": efecto_escena,
             "ruta_musica_escena": ruta_mus_escena,
             "inicio_musica_escena": ini_mus_escena,
+            "fin_musica_escena": fin_mus_escena,
             "velocidad_musica_escena": vel_mus_escena,
             "volumen_musica_escena": vol_mus_escena,
         })
@@ -1298,6 +1322,14 @@ def procesar_escena(
         else:
             video_filters.append(filtro_texto)
 
+    recorte_dur_v = detalle.get("recorte_duracion_video")
+    if recorte_dur_v is not None and not es_img:
+        recorte_f = f"trim=0:{dur_escena:.3f},setpts=PTS-STARTPTS"
+        if usar_fondo_blur:
+            post_filters.insert(0, recorte_f)
+        else:
+            video_filters.append(recorte_f)
+
     if usar_fondo_blur:
         etiqueta_blur_out = "vbase" if post_filters else "outv"
         prefijo_vel = f"setpts=PTS/{vel_v:.4f}," if cambiar_vel_v else ""
@@ -1318,10 +1350,12 @@ def procesar_escena(
     tiene_narracion_valida = (ruta_a is not None and Path(ruta_a).is_file() and volumen_voz > 0.0)
     video_con_sonido = ((not es_img) and tiene_audio_orig and volumen_video > 0.0)
     prefijo_atempo_v = f"atempo={vel_v:.4f}," if cambiar_vel_v else ""
+    sufijo_trim_v_aud = f",atrim=0:{dur_escena:.3f},asetpts=PTS-STARTPTS" if (recorte_dur_v is not None and not es_img) else ""
 
     ruta_mus_e = detalle.get("ruta_musica_escena")
     vol_mus_e = max(0.0, min(2.0, float(detalle.get("volumen_musica_escena", 0.85) or 0.0)))
     ini_mus_e = max(0.0, float(detalle.get("inicio_musica_escena", 0.0) or 0.0))
+    fin_mus_e = max(0.0, float(detalle.get("fin_musica_escena", 0.0) or 0.0))
     vel_mus_e = max(0.5, min(2.0, float(detalle.get("velocidad_musica_escena", 1.0) or 1.0)))
     tiene_musica_escena = (ruta_mus_e is not None and Path(ruta_mus_e).is_file() and vol_mus_e > 0.0)
 
@@ -1332,7 +1366,7 @@ def procesar_escena(
 
     if video_con_sonido:
         audio_filters.append(
-            f"[0:a]{prefijo_atempo_v}volume={volumen_video:.2f},aresample=44100,aformat=channel_layouts=stereo[bg]"
+            f"[0:a]{prefijo_atempo_v}volume={volumen_video:.2f},aresample=44100,aformat=channel_layouts=stereo{sufijo_trim_v_aud}[bg]"
         )
         audio_labels.append("[bg]")
 
@@ -1347,35 +1381,68 @@ def procesar_escena(
         audio_labels.append("[voice]")
 
     if tiene_musica_escena:
-        if ini_mus_e > 0.0:
-            try:
-                info_me = obtener_info_media(Path(ruta_mus_e))
-                dur_me = float(info_me.get("duracion", 0.0))
-                if dur_me > 0.5 and ini_mus_e >= dur_me:
-                    ini_mus_e = max(0.0, dur_me - 0.5)
-            except Exception:
-                pass
+        dur_me = 0.0
+        try:
+            info_me = obtener_info_media(Path(ruta_mus_e))
+            dur_me = float(info_me.get("duracion", 0.0))
+        except Exception:
+            dur_me = 0.0
+        if dur_me > 0.5 and ini_mus_e >= dur_me:
+            ini_mus_e = max(0.0, dur_me - 0.5)
+        if dur_me > 0.5 and fin_mus_e > dur_me:
+            fin_mus_e = dur_me
+
+        tiene_fin_explicito = (fin_mus_e > ini_mus_e + 0.05)
         idx_me = next_idx
         next_idx += 1
-        inputs.extend(["-stream_loop", "-1", "-i", str(ruta_mus_e)])
-        cad_me = []
-        if ini_mus_e > 0.0:
-            cad_me.append(f"atrim=start={ini_mus_e:.3f}")
-            cad_me.append("asetpts=PTS-STARTPTS")
-        if abs(vel_mus_e - 1.0) > 0.001:
-            cad_me.append(f"atempo={vel_mus_e:.4f}")
-        cad_me.extend([
-            f"atrim=0:{dur_escena:.3f}",
-            "asetpts=PTS-STARTPTS",
-            "aresample=44100",
-            "aformat=channel_layouts=stereo",
-            f"volume={vol_mus_e:.2f}"
-        ])
-        if ini_mus_e > 0.0:
-            cad_me.append("afade=t=in:st=0:d=0.06")
-        if dur_escena > 1.0:
-            d_fo = min(0.15, dur_escena * 0.1)
-            cad_me.append(f"afade=t=out:st={max(0.0, dur_escena - d_fo):.3f}:d={d_fo:.3f}")
+
+        if tiene_fin_explicito:
+            # Recorte exacto Inicio -> Fin (sin loop, termina limpio en fin_mus_e)
+            inputs.extend(["-i", str(ruta_mus_e)])
+            cad_me = [
+                f"atrim=start={ini_mus_e:.3f}:end={fin_mus_e:.3f}",
+                "asetpts=PTS-STARTPTS"
+            ]
+            if abs(vel_mus_e - 1.0) > 0.001:
+                cad_me.append(f"atempo={vel_mus_e:.4f}")
+            dur_sonido = min(dur_escena, max(0.1, (fin_mus_e - ini_mus_e) / vel_mus_e))
+            cad_me.extend([
+                f"atrim=0:{dur_escena:.3f}",
+                "asetpts=PTS-STARTPTS",
+                "aresample=44100",
+                "aformat=channel_layouts=stereo",
+                f"volume={vol_mus_e:.2f}"
+            ])
+            if ini_mus_e > 0.0:
+                cad_me.append("afade=t=in:st=0:d=0.06")
+            if dur_sonido > 0.6:
+                d_fo = min(0.18, dur_sonido * 0.15)
+                cad_me.append(f"afade=t=out:st={max(0.0, dur_sonido - d_fo):.3f}:d={d_fo:.3f}")
+            if dur_sonido < dur_escena - 0.05:
+                cad_me.append(f"apad=whole_dur={dur_escena:.3f}")
+                cad_me.append(f"atrim=0:{dur_escena:.3f}")
+        else:
+            # Sin fin explícito: suena desde ini_mus_e hasta el final de la escena
+            inputs.extend(["-stream_loop", "-1", "-i", str(ruta_mus_e)])
+            cad_me = []
+            if ini_mus_e > 0.0:
+                cad_me.append(f"atrim=start={ini_mus_e:.3f}")
+                cad_me.append("asetpts=PTS-STARTPTS")
+            if abs(vel_mus_e - 1.0) > 0.001:
+                cad_me.append(f"atempo={vel_mus_e:.4f}")
+            cad_me.extend([
+                f"atrim=0:{dur_escena:.3f}",
+                "asetpts=PTS-STARTPTS",
+                "aresample=44100",
+                "aformat=channel_layouts=stereo",
+                f"volume={vol_mus_e:.2f}"
+            ])
+            if ini_mus_e > 0.0:
+                cad_me.append("afade=t=in:st=0:d=0.06")
+            if dur_escena > 1.0:
+                d_fo = min(0.15, dur_escena * 0.1)
+                cad_me.append(f"afade=t=out:st={max(0.0, dur_escena - d_fo):.3f}:d={d_fo:.3f}")
+
         audio_filters.append(f"[{idx_me}:a]{','.join(cad_me)}[mus_e]")
         audio_labels.append("[mus_e]")
 
@@ -1426,7 +1493,8 @@ def ensamblar_video_final(
     ancho_video: int = ANCHO_DEFECTO,
     alto_video: int = ALTO_DEFECTO,
     inicio_musica: float = 0.0,
-    velocidad_musica: float = 1.0
+    velocidad_musica: float = 1.0,
+    fin_musica: float = 0.0
 ):
     """
     Une todas las escenas procesadas en un único archivo final con las especificaciones
@@ -1523,7 +1591,9 @@ def ensamblar_video_final(
     idx_wm = None
 
     inicio_m = 0.0
+    fin_m = 0.0
     vel_m = 1.0
+    tiene_fin_m = False
     if usar_musica:
         idx_musica = idx_next_input
         idx_next_input += 1
@@ -1532,18 +1602,28 @@ def ensamblar_video_final(
         except Exception:
             inicio_m = 0.0
         try:
+            fin_m = max(0.0, float(fin_musica or 0.0))
+        except Exception:
+            fin_m = 0.0
+        try:
             vel_m = max(0.5, min(2.0, float(velocidad_musica or 1.0)))
         except Exception:
             vel_m = 1.0
-        if inicio_m > 0.0:
-            try:
-                info_mus = obtener_info_media(Path(ruta_musica))
-                dur_cancion = float(info_mus.get("duracion", 0.0))
-                if dur_cancion > 0.5 and inicio_m >= dur_cancion:
-                    inicio_m = max(0.0, dur_cancion - 0.5)
-            except Exception:
-                pass
-        inputs.extend(["-stream_loop", "-1", "-i", str(ruta_musica)])
+        dur_cancion = 0.0
+        try:
+            info_mus = obtener_info_media(Path(ruta_musica))
+            dur_cancion = float(info_mus.get("duracion", 0.0))
+        except Exception:
+            dur_cancion = 0.0
+        if dur_cancion > 0.5 and inicio_m >= dur_cancion:
+            inicio_m = max(0.0, dur_cancion - 0.5)
+        if dur_cancion > 0.5 and fin_m > dur_cancion:
+            fin_m = dur_cancion
+        tiene_fin_m = (fin_m > inicio_m + 0.05)
+        if tiene_fin_m:
+            inputs.extend(["-i", str(ruta_musica)])
+        else:
+            inputs.extend(["-stream_loop", "-1", "-i", str(ruta_musica)])
 
     if usar_wm:
         idx_wm = idx_next_input
@@ -1552,7 +1632,10 @@ def ensamblar_video_final(
 
     def _construir_filtro_musica(dur_objetivo: float) -> str:
         cadena = []
-        if inicio_m > 0.0:
+        if tiene_fin_m:
+            cadena.append(f"atrim=start={inicio_m:.3f}:end={fin_m:.3f}")
+            cadena.append("asetpts=PTS-STARTPTS")
+        elif inicio_m > 0.0:
             cadena.append(f"atrim=start={inicio_m:.3f}")
             cadena.append("asetpts=PTS-STARTPTS")
         if abs(vel_m - 1.0) > 0.001:
@@ -1566,10 +1649,14 @@ def ensamblar_video_final(
         ])
         if inicio_m > 0.0:
             cadena.append("afade=t=in:st=0:d=0.08")
-        if fade_out_musica > 0 and dur_objetivo > 2.5:
-            d_fade = min(float(fade_out_musica), dur_objetivo * 0.2)
-            st_fade = max(0.0, dur_objetivo - d_fade)
+        dur_efectiva = min(dur_objetivo, (fin_m - inicio_m) / vel_m) if tiene_fin_m else dur_objetivo
+        if fade_out_musica > 0 and dur_efectiva > 1.5:
+            d_fade = min(float(fade_out_musica), dur_efectiva * 0.2)
+            st_fade = max(0.0, dur_efectiva - d_fade)
             cadena.append(f"afade=t=out:st={st_fade:.3f}:d={d_fade:.3f}")
+        if tiene_fin_m and dur_efectiva < dur_objetivo - 0.05:
+            cadena.append(f"apad=whole_dur={dur_objetivo:.3f}")
+            cadena.append(f"atrim=0:{dur_objetivo:.3f}")
         filtro_m = ",".join(cadena)
         return (
             f"[{idx_musica}:a]{filtro_m}[mus];"
@@ -1963,7 +2050,8 @@ def ejecutar_edicion(
     encuadre: Optional[str] = None,
     inicio_musica: Optional[float] = None,
     velocidad_musica: Optional[float] = None,
-    velocidad_video: Optional[float] = None
+    velocidad_video: Optional[float] = None,
+    fin_musica: Optional[float] = None
 ):
     """Ejecuta el pipeline completo de automatización de video."""
     carpeta = Path(carpeta).resolve()
@@ -1993,6 +2081,10 @@ def ejecutar_edicion(
         inicio_mus = max(0.0, float(inicio_musica if inicio_musica is not None else datos_guion.get("inicio_musica", 0.0) or 0.0))
     except Exception:
         inicio_mus = 0.0
+    try:
+        fin_mus = max(0.0, float(fin_musica if fin_musica is not None else datos_guion.get("fin_musica", 0.0) or 0.0))
+    except Exception:
+        fin_mus = 0.0
     try:
         vel_mus = max(0.5, min(2.0, float(velocidad_musica if velocidad_musica is not None else datos_guion.get("velocidad_musica", 1.0) or 1.0)))
     except Exception:
@@ -2091,7 +2183,8 @@ def ejecutar_edicion(
             ancho_video=ancho,
             alto_video=alto,
             inicio_musica=inicio_mus,
-            velocidad_musica=vel_mus
+            velocidad_musica=vel_mus,
+            fin_musica=fin_mus
         )
         
         # También crear una copia o enlace en carpeta / 'salida' / 'video-final.mp4' para compatibilidad

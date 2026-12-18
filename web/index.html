@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>RF-UneClip ( AKDYA )</title>
-    <link rel="stylesheet" href="styles.css?v=5.9" />
+    <link rel="stylesheet" href="styles.css?v=6.0" />
   </head>
   <body>
     <!-- Encabezado Superior -->
@@ -894,35 +894,67 @@
             <span id="trimPosicionActual" style="font-size: 11px; color: var(--text-muted); font-family: monospace;">Posición: 00:00.0</span>
           </div>
           <audio id="audioRecortePreview" controls style="width: 100%; height: 38px;"></audio>
-          <div style="display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap;">
-            <button type="button" class="btn btn-primary" id="btnMarcarPuntoMusica" style="flex: 1; font-size: 12px; padding: 7px 10px;">
-              ✂️ Usar punto actual (<span id="trimPuntoBtnTexto">0.0s</span>)
+          <div style="display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap;">
+            <button type="button" class="btn btn-primary" id="btnMarcarPuntoMusica" style="flex: 1; font-size: 11px; padding: 6px 8px;">
+              ✂️ Marcar Inicio (<span id="trimPuntoBtnTexto">0.0s</span>)
             </button>
-            <button type="button" class="btn btn-secondary" id="btnProbarDesdeInicio" style="font-size: 12px; padding: 7px 10px;" title="Escuchar la canción arrancando desde el segundo y velocidad elegidos">
-              ▶ Escuchar corte
+            <button type="button" class="btn btn-secondary" id="btnMarcarFinMusica" style="flex: 1; font-size: 11px; padding: 6px 8px; border-color: rgba(245, 158, 11, 0.65); color: #fde68a;">
+              🏁 Marcar Fin (<span id="trimFinBtnTexto">0.0s</span>)
             </button>
+            <button type="button" class="btn btn-secondary" id="btnProbarDesdeInicio" style="font-size: 11px; padding: 6px 9px;" title="Escuchar solo el tramo recortado (se detiene automáticamente al llegar al Fin)">
+              ▶ Escuchar tramo
+            </button>
+          </div>
+          <div id="trimResumenTramo" style="margin-top: 8px; font-size: 11px; color: #c4b5fd; text-align: center; font-weight: 600;">
+            Tramo: desde 00:00.0 hasta el final
           </div>
         </div>
 
-        <div class="form-group" style="margin: 0;">
-          <label for="inputInicioMusica">⏱️ Empezar la canción en el segundo:</label>
-          <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-            <input
-              type="number"
-              id="inputInicioMusica"
-              class="form-control"
-              min="0"
-              step="0.1"
-              value="0"
-              style="width: 96px; font-weight: 700; text-align: center;"
-            />
-            <span style="font-size: 12px; color: var(--text-muted);">seg</span>
-            <button type="button" class="btn btn-secondary btn-trim-nudge" data-trim-delta="-1">-1s</button>
-            <button type="button" class="btn btn-secondary btn-trim-nudge" data-trim-delta="-0.5">-0.5s</button>
-            <button type="button" class="btn btn-secondary btn-trim-nudge" data-trim-delta="0.5">+0.5s</button>
-            <button type="button" class="btn btn-secondary btn-trim-nudge" data-trim-delta="1">+1s</button>
-            <button type="button" class="btn btn-secondary btn-trim-nudge" id="btnResetInicioMusica" title="Volver al inicio original (0s)">0s</button>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+          <div class="form-group" style="margin: 0;">
+            <label for="inputInicioMusica">✂️ Inicio (seg):</label>
+            <div style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap;">
+              <input
+                type="number"
+                id="inputInicioMusica"
+                class="form-control"
+                min="0"
+                step="0.1"
+                value="0"
+                style="width: 78px; font-weight: 700; text-align: center; padding: 4px 6px;"
+              />
+              <button type="button" class="btn btn-secondary btn-trim-nudge" data-trim-target="inicio" data-trim-delta="-1">-1</button>
+              <button type="button" class="btn btn-secondary btn-trim-nudge" data-trim-target="inicio" data-trim-delta="1">+1</button>
+              <button type="button" class="btn btn-secondary btn-trim-nudge" id="btnResetInicioMusica" title="Inicio en 0s">0s</button>
+            </div>
           </div>
+
+          <div class="form-group" style="margin: 0;">
+            <label for="inputFinMusica">🏁 Cortar hasta Fin (seg):</label>
+            <div style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap;">
+              <input
+                type="number"
+                id="inputFinMusica"
+                class="form-control"
+                min="0"
+                step="0.1"
+                value=""
+                placeholder="Auto"
+                style="width: 78px; font-weight: 700; text-align: center; padding: 4px 6px;"
+                title="Segundo exacto donde cortar la canción (ej. 14). Deja vacío o 0 para sonar hasta el final de la escena."
+              />
+              <button type="button" class="btn btn-secondary btn-trim-nudge" data-trim-target="fin" data-trim-delta="-1">-1</button>
+              <button type="button" class="btn btn-secondary btn-trim-nudge" data-trim-target="fin" data-trim-delta="1">+1</button>
+              <button type="button" class="btn btn-secondary btn-trim-nudge" id="btnResetFinMusica" title="Quitar corte final (Automático)">Auto</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="grupoAjustarEscenaMusica" style="display: none; padding: 8px 10px; background: rgba(15, 23, 42, 0.55); border: 1px solid var(--border-color); border-radius: 8px;">
+          <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 12px; margin: 0; color: #e2e8f0;">
+            <input type="checkbox" id="checkAjustarEscenaMusica" style="width: 15px; height: 15px;" />
+            <span>🎬 <b>Ajustar duración de esta escena al tramo recortado</b> <span id="hintAjustarEscenaMusica" style="color: var(--text-muted); font-size: 11px;"></span></span>
+          </label>
         </div>
 
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
@@ -974,6 +1006,9 @@
 
         <div class="modal-footer" style="flex-wrap: wrap;">
           <button type="button" class="btn btn-secondary" id="btnCerrarModalRecorte">Cancelar</button>
+          <button type="button" class="btn btn-secondary" id="btnGuardarYSiguienteEscena" style="display: none; border-color: rgba(16, 185, 129, 0.6); color: #6ee7b7;" title="Guarda este corte y abre la siguiente escena empezando justo donde terminó esta">
+            ⏭️ Guardar y seguir en Escena #<span id="numSiguienteEscenaModal">2</span>
+          </button>
           <button type="button" class="btn btn-secondary" id="btnAplicarYProbarVideo" style="border-color: rgba(168,85,247,0.6); color: #e9d5ff;" title="Guarda los ajustes y reproduce sincronizado en vivo">
             <span id="textoBtnProbarModalRecorte">🎬 Aplicar y Probar con Video</span>
           </button>
@@ -1017,6 +1052,6 @@
     <!-- Contenedor de notificaciones flotantes (Toast) -->
     <div class="toast-container" id="toastContainer"></div>
 
-    <script src="app.js?v=5.9"></script>
+    <script src="app.js?v=6.0"></script>
   </body>
 </html>

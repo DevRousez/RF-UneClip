@@ -71,7 +71,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
 
         # 1b. API: Versión del servidor
         if path == "/api/version":
-            self.responder_json({"version": "5.9", "musica_continua": True, "musica_por_escena": True, "marca_agua_canal": True, "encuadre": True, "recorte_musica": True, "control_velocidad": True})
+            self.responder_json({"version": "6.0", "musica_continua": True, "musica_por_escena": True, "recorte_inicio_fin": True, "marca_agua_canal": True, "encuadre": True, "recorte_musica": True, "control_velocidad": True})
             return
 
         # 1c. API: Obtener configuración de marca de agua del canal
@@ -286,7 +286,9 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
                     if 0 <= idx_int < len(escenas_g):
                         escenas_g[idx_int]["musica"] = ""
                         escenas_g[idx_int]["inicio_musica"] = 0.0
+                        escenas_g[idx_int]["fin_musica"] = 0.0
                         escenas_g[idx_int]["velocidad_musica"] = 1.0
+                        escenas_g[idx_int]["ajustar_escena_a_musica"] = False
                         with open(ruta_guion, "w", encoding="utf-8") as f:
                             json.dump(guion, f, indent=2, ensure_ascii=False)
                 self.responder_json({"ok": True})
@@ -308,6 +310,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
                         guion = json.load(f)
                 guion["musica_fondo"] = ""
                 guion["inicio_musica"] = 0.0
+                guion["fin_musica"] = 0.0
                 guion["velocidad_musica"] = 1.0
                 with open(ruta_guion, "w", encoding="utf-8") as f:
                     json.dump(guion, f, indent=2, ensure_ascii=False)
@@ -385,6 +388,10 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             except Exception:
                 inicio_musica = 0.0
             try:
+                fin_musica = max(0.0, float(cuerpo.get("fin_musica", 0.0) or 0.0))
+            except Exception:
+                fin_musica = 0.0
+            try:
                 velocidad_musica = max(0.5, min(2.0, float(cuerpo.get("velocidad_musica", 1.0) or 1.0)))
             except Exception:
                 velocidad_musica = 1.0
@@ -402,7 +409,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             # Iniciar edición en segundo plano
             hilo = threading.Thread(
                 target=self.ejecutar_edicion_en_segundo_plano,
-                args=(canal, proyecto, voz, sin_texto, sin_voz, volumen_video, volumen_voz, formato, transicion, duracion_transicion, musica_fondo, volumen_musica, estilo_texto, usar_marca_agua, encuadre, inicio_musica, velocidad_musica, velocidad_video)
+                args=(canal, proyecto, voz, sin_texto, sin_voz, volumen_video, volumen_voz, formato, transicion, duracion_transicion, musica_fondo, volumen_musica, estilo_texto, usar_marca_agua, encuadre, inicio_musica, velocidad_musica, velocidad_video, fin_musica)
             )
             hilo.daemon = True
             hilo.start()
@@ -932,6 +939,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
                             guion = json.load(fg)
                         guion["musica_fondo"] = nombre
                         guion["inicio_musica"] = 0.0
+                        guion["fin_musica"] = 0.0
                         guion["velocidad_musica"] = 1.0
                         with open(ruta_guion, "w", encoding="utf-8") as fg:
                             json.dump(guion, fg, indent=2, ensure_ascii=False)
@@ -957,6 +965,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
                             if 0 <= idx_e < len(escenas_g):
                                 escenas_g[idx_e]["musica"] = nombre
                                 escenas_g[idx_e]["inicio_musica"] = 0.0
+                                escenas_g[idx_e]["fin_musica"] = 0.0
                                 escenas_g[idx_e]["velocidad_musica"] = 1.0
                                 if escenas_g[idx_e].get("volumen_musica") is None:
                                     escenas_g[idx_e]["volumen_musica"] = 1.0 if guion.get("sin_voz") else 0.35
@@ -1041,7 +1050,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
         except Exception as e:
             self.responder_json({"ok": False, "error": str(e)})
 
-    def ejecutar_edicion_en_segundo_plano(self, canal: str, proyecto: str, voz: str, sin_texto: bool, sin_voz: bool = False, volumen_video: float = 0.25, volumen_voz: float = 1.0, formato: str = "9:16", transicion: str = "fade", duracion_transicion: float = 0.5, musica_fondo: Optional[str] = None, volumen_musica: float = 0.35, estilo_texto: Optional[Dict[str, Any]] = None, usar_marca_agua: Optional[bool] = None, encuadre: str = "cover", inicio_musica: float = 0.0, velocidad_musica: float = 1.0, velocidad_video: float = 1.0):
+    def ejecutar_edicion_en_segundo_plano(self, canal: str, proyecto: str, voz: str, sin_texto: bool, sin_voz: bool = False, volumen_video: float = 0.25, volumen_voz: float = 1.0, formato: str = "9:16", transicion: str = "fade", duracion_transicion: float = 0.5, musica_fondo: Optional[str] = None, volumen_musica: float = 0.35, estilo_texto: Optional[Dict[str, Any]] = None, usar_marca_agua: Optional[bool] = None, encuadre: str = "cover", inicio_musica: float = 0.0, velocidad_musica: float = 1.0, velocidad_video: float = 1.0, fin_musica: float = 0.0):
         """Ejecuta el renderizado y actualiza el estado de progreso en vivo."""
         global ESTADO_RENDER
         ESTADO_RENDER["en_progreso"] = True
@@ -1087,9 +1096,9 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
 
             ruta_musica_detectada = video_editor.buscar_musica_proyecto(carpeta_proyecto, musica_fondo)
             if ruta_musica_detectada and volumen_musica > 0:
-                nota_ini = f", iniciando desde {inicio_musica:.1f}s" if inicio_musica > 0 else ""
+                nota_ini = f", tramo {inicio_musica:.1f}s→{fin_musica:.1f}s" if fin_musica > inicio_musica + 0.05 else (f", iniciando desde {inicio_musica:.1f}s" if inicio_musica > 0 else "")
                 nota_vm = f", velocidad {velocidad_musica:.2f}x" if abs(velocidad_musica - 1.0) > 0.001 else ""
-                ESTADO_RENDER["logs"].append(f"🎵 Canción continua en todo el video: '{ruta_musica_detectada.name}' al {int(volumen_musica*100)}%{nota_ini}{nota_vm} (se recortará automáticamente al final del video).")
+                ESTADO_RENDER["logs"].append(f"🎵 Canción continua en todo el video: '{ruta_musica_detectada.name}' al {int(volumen_musica*100)}%{nota_ini}{nota_vm}.")
 
             etq_enc = {"cover": "Llenar pantalla (Sin bordes negros)", "blur": "Fondo difuminado (Completo)", "contain": "Ajustar completo (Con bordes negros)"}.get(encuadre, "Llenar pantalla")
             nota_vv = f" • Velocidad video: {velocidad_video:.2f}x" if abs(velocidad_video - 1.0) > 0.001 else ""
@@ -1123,7 +1132,8 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
                 encuadre=encuadre,
                 inicio_musica=inicio_musica,
                 velocidad_musica=velocidad_musica,
-                velocidad_video=velocidad_video
+                velocidad_video=velocidad_video,
+                fin_musica=fin_musica
             )
 
             nombre_final = f"{carpeta_proyecto.name} - FINAL.mp4"
