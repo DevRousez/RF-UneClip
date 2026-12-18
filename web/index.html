@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>RF-UneClip ( AKDYA )</title>
-    <link rel="stylesheet" href="styles.css?v=5.8" />
+    <link rel="stylesheet" href="styles.css?v=5.9" />
   </head>
   <body>
     <!-- Encabezado Superior -->
@@ -347,6 +347,7 @@
               />
               <audio id="audioPreview" style="display: none;"></audio>
               <audio id="musicaPreview" loop style="display: none;"></audio>
+              <audio id="musicaEscenaPreview" loop style="display: none;"></audio>
               <div id="screenPlaceholder" class="screen-placeholder">
                 <img src="assets/logo.png" alt="AKDYA Logo" style="max-width: 95px; max-height: 75px; object-fit: contain; margin-bottom: 12px; filter: drop-shadow(0 4px 14px rgba(0,0,0,0.7)); opacity: 0.95;" />
                 <div style="font-weight: 700; color: #fff; font-size: 14px;">AKDYA Video Studio</div>
@@ -864,15 +865,30 @@
       </div>
     </div>
 
-    <!-- Modal Flotante: Sincronizar Canción (Inicio y Velocidad) -->
+    <!-- Modal Flotante: Sincronizar Canción (General o Por Escena) -->
     <div class="modal" id="modalRecortarMusica">
-      <div class="modal-content" style="width: 520px; max-width: 94vw;">
-        <h3>🎛️ Sincronizar Canción y Velocidad</h3>
-        <p style="font-size: 12px; color: var(--text-muted); margin-top: -6px;">
+      <div class="modal-content" style="width: 540px; max-width: 95vw;">
+        <h3 id="tituloModalRecorteMusica">🎛️ Sincronizar Canción y Velocidad</h3>
+        <p id="subtituloModalRecorteMusica" style="font-size: 12px; color: var(--text-muted); margin-top: -6px;">
           Recorta los segundos de silencio al inicio y ajusta la velocidad de la canción (más lenta sin perder el tono) o de las escenas (más rápidas) para sincronizarlas perfectamente.
         </p>
 
-        <div class="music-trim-box">
+        <!-- Barra de origen de canción (solo visible cuando se edita una escena individual) -->
+        <div id="barraOrigenMusicaEscena" class="scene-music-source-bar" style="display: none;">
+          <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+            <button type="button" class="btn btn-primary" id="btnSubirMusicaEscenaModal" style="font-size: 12px; padding: 6px 10px;">
+              📁 Subir MP3
+            </button>
+            <select id="selectCancionExistenteEscena" class="form-control" style="flex: 1; min-width: 170px; font-size: 12px; padding: 5px 8px;">
+              <option value="">-- O elegir canción ya cargada --</option>
+            </select>
+            <button type="button" class="btn btn-secondary" id="btnQuitarMusicaEscenaModal" style="font-size: 12px; padding: 6px 9px; display: none;" title="Quitar canción de esta escena">
+              🗑️
+            </button>
+          </div>
+        </div>
+
+        <div class="music-trim-box" id="cajaReproductorRecorte">
           <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px;">
             <span id="trimMusicaNombre" style="font-size: 12px; font-weight: 700; color: #e9d5ff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">🎵 Canción</span>
             <span id="trimPosicionActual" style="font-size: 11px; color: var(--text-muted); font-family: monospace;">Posición: 00:00.0</span>
@@ -926,7 +942,7 @@
             </select>
           </div>
 
-          <div class="form-group" style="margin: 0;">
+          <div class="form-group" style="margin: 0;" id="grupoVelocidadVideoModal">
             <label for="selectVelocidadVideoModal">⚡ Velocidad de las escenas:</label>
             <select id="selectVelocidadVideoModal" class="form-control" style="font-weight: 600;">
               <option value="0.75">0.75x (Lento)</option>
@@ -941,12 +957,25 @@
               <option value="1.50">1.50x (Muy rápido)</option>
             </select>
           </div>
+
+          <div class="form-group" style="margin: 0; display: none;" id="grupoVolumenMusicaEscena">
+            <label for="selectVolumenMusicaEscena">🔊 Volumen de esta canción:</label>
+            <select id="selectVolumenMusicaEscena" class="form-control" style="font-weight: 600;">
+              <option value="1.0" selected>100% (Principal)</option>
+              <option value="0.70">70% (Alta)</option>
+              <option value="0.50">50% (Media)</option>
+              <option value="0.35">35% (Fondo)</option>
+              <option value="0.20">20% (Suave)</option>
+              <option value="0.10">10% (Muy suave)</option>
+              <option value="0">0% (Silenciada)</option>
+            </select>
+          </div>
         </div>
 
         <div class="modal-footer" style="flex-wrap: wrap;">
           <button type="button" class="btn btn-secondary" id="btnCerrarModalRecorte">Cancelar</button>
-          <button type="button" class="btn btn-secondary" id="btnAplicarYProbarVideo" style="border-color: rgba(168,85,247,0.6); color: #e9d5ff;" title="Guarda los ajustes y reproduce el video completo sincronizado">
-            🎬 Aplicar y Probar con Video
+          <button type="button" class="btn btn-secondary" id="btnAplicarYProbarVideo" style="border-color: rgba(168,85,247,0.6); color: #e9d5ff;" title="Guarda los ajustes y reproduce sincronizado en vivo">
+            <span id="textoBtnProbarModalRecorte">🎬 Aplicar y Probar con Video</span>
           </button>
           <button type="button" class="btn btn-primary" id="btnAplicarRecorteMusica">✓ Aplicar</button>
         </div>
@@ -978,10 +1007,16 @@
       accept="audio/*"
       style="display: none"
     />
+    <input
+      type="file"
+      id="inputArchivoMusicaEscena"
+      accept="audio/*"
+      style="display: none"
+    />
 
     <!-- Contenedor de notificaciones flotantes (Toast) -->
     <div class="toast-container" id="toastContainer"></div>
 
-    <script src="app.js?v=5.8"></script>
+    <script src="app.js?v=5.9"></script>
   </body>
 </html>

@@ -71,7 +71,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
 
         # 1b. API: Versión del servidor
         if path == "/api/version":
-            self.responder_json({"version": "5.8", "musica_continua": True, "marca_agua_canal": True, "encuadre": True, "recorte_musica": True, "control_velocidad": True})
+            self.responder_json({"version": "5.9", "musica_continua": True, "musica_por_escena": True, "marca_agua_canal": True, "encuadre": True, "recorte_musica": True, "control_velocidad": True})
             return
 
         # 1c. API: Obtener configuración de marca de agua del canal
@@ -157,6 +157,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
                     carpeta_canal / proyecto / "narracion" / nombre_archivo,
                     carpeta_canal / proyecto / "audios" / nombre_archivo,
                     carpeta_canal / proyecto / "musica" / nombre_archivo,
+                    carpeta_canal / proyecto / "musica_escenas" / nombre_archivo,
                     carpeta_canal / proyecto / "salida" / nombre_archivo,
                 ]
                 for r in posibles_rutas:
@@ -261,6 +262,36 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
         # 3c. API: Subir canción / música de fondo global (para todo el video)
         if path == "/api/subir_musica":
             self.procesar_subida_archivo(longitud, subcarpeta="musica")
+            return
+
+        # 3c-2. API: Subir canción individual para una escena específica
+        if path == "/api/subir_musica_escena":
+            self.procesar_subida_archivo(longitud, subcarpeta="musica_escenas")
+            return
+
+        # 3c-3. API: Quitar canción individual de una escena específica
+        if path == "/api/quitar_musica_escena":
+            cuerpo = json.loads(self.rfile.read(longitud).decode("utf-8"))
+            canal = cuerpo.get("canal")
+            proyecto = cuerpo.get("proyecto")
+            idx_e = cuerpo.get("indice_escena")
+            carpeta_canal = video_editor.obtener_ruta_canal(canal)
+            ruta_guion = carpeta_canal / proyecto / "guion.json"
+            try:
+                if ruta_guion.exists() and idx_e is not None:
+                    with open(ruta_guion, "r", encoding="utf-8") as f:
+                        guion = json.load(f)
+                    escenas_g = guion.get("escenas", [])
+                    idx_int = int(idx_e)
+                    if 0 <= idx_int < len(escenas_g):
+                        escenas_g[idx_int]["musica"] = ""
+                        escenas_g[idx_int]["inicio_musica"] = 0.0
+                        escenas_g[idx_int]["velocidad_musica"] = 1.0
+                        with open(ruta_guion, "w", encoding="utf-8") as f:
+                            json.dump(guion, f, indent=2, ensure_ascii=False)
+                self.responder_json({"ok": True})
+            except Exception as e:
+                self.responder_json({"ok": False, "error": str(e)})
             return
 
         # 3d. API: Quitar canción / música de fondo global
@@ -768,6 +799,34 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             except Exception:
                 duracion_musica = 0.0
 
+        # Listar todas las canciones disponibles en el proyecto ('musica/' y 'musica_escenas/')
+        # para poder reutilizar la misma pista en varias escenas con distintos recortes
+        canciones_disponibles = []
+        duraciones_musica_escenas = {}
+        vistos_mus = set()
+        ext_aud_mus = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}
+        for sub_m in ("musica_escenas", "musica"):
+            dir_m = carpeta / sub_m
+            if dir_m.is_dir():
+                for fm in sorted(dir_m.iterdir(), key=lambda p: p.name.lower()):
+                    if fm.is_file() and fm.suffix.lower() in ext_aud_mus and fm.stat().st_size > 0:
+                        clave = fm.name.lower()
+                        if clave in vistos_mus:
+                            continue
+                        vistos_mus.add(clave)
+                        dur_fm = 0.0
+                        if shutil.which("ffprobe"):
+                            try:
+                                dur_fm = float(video_editor.obtener_info_media(fm).get("duracion", 0.0))
+                            except Exception:
+                                dur_fm = 0.0
+                        duraciones_musica_escenas[fm.name] = dur_fm
+                        canciones_disponibles.append({
+                            "nombre": fm.name,
+                            "carpeta": sub_m,
+                            "duracion": dur_fm
+                        })
+
         return {
             "canal": canal,
             "proyecto": proyecto,
@@ -779,7 +838,9 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             "duraciones_audio": duraciones_audio,
             "tipos_media": tipos_media,
             "musica_fondo": musica_hallada.name if musica_hallada else None,
-            "duracion_musica": duracion_musica
+            "duracion_musica": duracion_musica,
+            "canciones_disponibles": canciones_disponibles,
+            "duraciones_musica_escenas": duraciones_musica_escenas
         }
 
     def procesar_subida_archivo(self, longitud: int, subcarpeta: str = "escenas"):
@@ -828,7 +889,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
         # Sanitizar nombre de archivo para evitar caracteres inválidos en Windows
         nombre = re.sub(r'[<>:"/\\|?*]', "_", Path(nombre).name).strip()
         if not nombre:
-            nombre = "archivo_subido.mp3" if subcarpeta in ("musica", "narracion") else "escena.mp4"
+            nombre = "archivo_subido.mp3" if subcarpeta in ("musica", "musica_escenas", "narracion") else "escena.mp4"
 
         carpeta_canal = video_editor.obtener_ruta_canal(canal)
         carpeta_destino = carpeta_canal / proyecto / subcarpeta
@@ -880,6 +941,33 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
                     try:
                         info_m = video_editor.obtener_info_media(ruta_guardar)
                         respuesta["duracion"] = float(info_m.get("duracion", 0.0))
+                    except Exception:
+                        respuesta["duracion"] = 0.0
+
+            # Si es música individual de una escena, actualizar guion.json y devolver duración
+            if subcarpeta == "musica_escenas":
+                if "indice_escena" in parametros:
+                    try:
+                        idx_e = int(parametros["indice_escena"])
+                        ruta_guion = carpeta_canal / proyecto / "guion.json"
+                        if ruta_guion.exists():
+                            with open(ruta_guion, "r", encoding="utf-8") as fg:
+                                guion = json.load(fg)
+                            escenas_g = guion.get("escenas", [])
+                            if 0 <= idx_e < len(escenas_g):
+                                escenas_g[idx_e]["musica"] = nombre
+                                escenas_g[idx_e]["inicio_musica"] = 0.0
+                                escenas_g[idx_e]["velocidad_musica"] = 1.0
+                                if escenas_g[idx_e].get("volumen_musica") is None:
+                                    escenas_g[idx_e]["volumen_musica"] = 1.0 if guion.get("sin_voz") else 0.35
+                                with open(ruta_guion, "w", encoding="utf-8") as fg:
+                                    json.dump(guion, fg, indent=2, ensure_ascii=False)
+                    except Exception:
+                        pass
+                if shutil.which("ffprobe"):
+                    try:
+                        info_me = video_editor.obtener_info_media(ruta_guardar)
+                        respuesta["duracion"] = float(info_me.get("duracion", 0.0))
                     except Exception:
                         respuesta["duracion"] = 0.0
 

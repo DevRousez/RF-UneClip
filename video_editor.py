@@ -810,6 +810,29 @@ def buscar_musica_proyecto(carpeta_trabajo: Path, nombre_especificado: Optional[
     return None
 
 
+def buscar_musica_escena(carpeta_trabajo: Path, nombre_musica: Optional[str]) -> Optional[Path]:
+    """
+    Busca una canción / pista musical asignada a una escena individual.
+    Revisa 'musica_escenas/', 'musica/' (para poder reutilizar la canción general en distintos tramos)
+    y la raíz del proyecto, sin mezclarse nunca con 'narracion/'.
+    """
+    if not nombre_musica or not str(nombre_musica).strip():
+        return None
+    p_dir = Path(str(nombre_musica).strip())
+    if p_dir.is_file() and p_dir.stat().st_size > 0:
+        return p_dir
+    nombre_base = p_dir.name
+    for base in [
+        carpeta_trabajo / "musica_escenas",
+        carpeta_trabajo / "musica",
+        carpeta_trabajo,
+    ]:
+        cand = base / nombre_base
+        if cand.is_file() and cand.stat().st_size > 0:
+            return cand
+    return None
+
+
 def procesar_audios_escenas(
     escenas: List[Dict[str, Any]],
     carpeta_trabajo: Path,
@@ -937,6 +960,24 @@ def validar_duraciones(
             etq = "🖼️ Imagen" if es_img else "🎬 Video"
             print(f"   ✓ [Escena {idx} {etq}] Duración: {dur_v:.2f} s (Sin voz en off | Efecto: {efecto_escena})")
 
+        ruta_mus_escena = buscar_musica_escena(carpeta_trabajo, escena.get("musica"))
+        try:
+            ini_mus_escena = max(0.0, float(escena.get("inicio_musica", 0.0) or 0.0))
+        except Exception:
+            ini_mus_escena = 0.0
+        try:
+            vel_mus_escena = max(0.5, min(2.0, float(escena.get("velocidad_musica", 1.0) or 1.0)))
+        except Exception:
+            vel_mus_escena = 1.0
+        try:
+            vol_mus_escena = max(0.0, min(2.0, float(escena.get("volumen_musica", 0.85) if escena.get("volumen_musica") is not None else 0.85)))
+        except Exception:
+            vol_mus_escena = 0.85
+
+        if ruta_mus_escena and vol_mus_escena > 0:
+            nota_me = f" | 🎵 {ruta_mus_escena.name} (desde {ini_mus_escena:.1f}s, {vel_mus_escena:.2f}x, {int(vol_mus_escena*100)}%)"
+            print(f"      {nota_me}")
+
         detalles.append({
             "idx": idx,
             "ruta_video": ruta_video,
@@ -947,7 +988,11 @@ def validar_duraciones(
             "tiene_audio_original": tiene_audio_orig,
             "texto_pantalla": escena.get("texto_pantalla", ""),
             "es_imagen": es_img,
-            "efecto": efecto_escena
+            "efecto": efecto_escena,
+            "ruta_musica_escena": ruta_mus_escena,
+            "inicio_musica_escena": ini_mus_escena,
+            "velocidad_musica_escena": vel_mus_escena,
+            "volumen_musica_escena": vol_mus_escena,
         })
 
     return detalles
@@ -1268,43 +1313,84 @@ def procesar_escena(
         v_filter_str = ",".join(video_filters)
         v_graph_str = f"[0:v]{v_filter_str}[outv]"
 
-    # Construcción de la mezcla de audio profesional
+    # Construcción unificada de mezcla de audio profesional:
+    # Soporta cualquier combinación de: audio original del video + narración/TTS + música individual de esta escena
     tiene_narracion_valida = (ruta_a is not None and Path(ruta_a).is_file() and volumen_voz > 0.0)
     video_con_sonido = ((not es_img) and tiene_audio_orig and volumen_video > 0.0)
     prefijo_atempo_v = f"atempo={vel_v:.4f}," if cambiar_vel_v else ""
 
-    # Caso 1: Silenciar el video original por completo (o si es imagen)
-    if volumen_video <= 0.0 or es_img:
-        if tiene_narracion_valida:
-            inputs = [*video_input_args, "-i", str(ruta_a)]
-            filter_complex = f"{v_graph_str};[1:a]volume={volumen_voz:.2f},aresample=44100,aformat=channel_layouts=stereo,apad=whole_dur={dur_escena:.3f},atrim=0:{dur_escena:.3f}[outa]"
-        else:
-            inputs = [*video_input_args]
-            filter_complex = f"{v_graph_str};anullsrc=channel_layout=stereo:sample_rate=44100:d={dur_escena:.3f}[outa]"
+    ruta_mus_e = detalle.get("ruta_musica_escena")
+    vol_mus_e = max(0.0, min(2.0, float(detalle.get("volumen_musica_escena", 0.85) or 0.0)))
+    ini_mus_e = max(0.0, float(detalle.get("inicio_musica_escena", 0.0) or 0.0))
+    vel_mus_e = max(0.5, min(2.0, float(detalle.get("velocidad_musica_escena", 1.0) or 1.0)))
+    tiene_musica_escena = (ruta_mus_e is not None and Path(ruta_mus_e).is_file() and vol_mus_e > 0.0)
 
-    # Caso 2: Narración desactivada (solo se escucha el video original al volumen indicado)
-    elif not tiene_narracion_valida:
-        inputs = [*video_input_args]
-        if video_con_sonido:
-            filter_complex = f"{v_graph_str};[0:a]{prefijo_atempo_v}volume={volumen_video:.2f},aresample=44100,aformat=channel_layouts=stereo[outa]"
-        else:
-            filter_complex = f"{v_graph_str};anullsrc=channel_layout=stereo:sample_rate=44100:d={dur_escena:.3f}[outa]"
+    inputs = [*video_input_args]
+    next_idx = 1
+    audio_filters = []
+    audio_labels = []
 
-    # Caso 3: Mezcla de ambos audios (Narración + Video Original de fondo)
+    if video_con_sonido:
+        audio_filters.append(
+            f"[0:a]{prefijo_atempo_v}volume={volumen_video:.2f},aresample=44100,aformat=channel_layouts=stereo[bg]"
+        )
+        audio_labels.append("[bg]")
+
+    if tiene_narracion_valida:
+        idx_narr = next_idx
+        next_idx += 1
+        inputs.extend(["-i", str(ruta_a)])
+        audio_filters.append(
+            f"[{idx_narr}:a]volume={volumen_voz:.2f},aresample=44100,aformat=channel_layouts=stereo,"
+            f"apad=whole_dur={dur_escena:.3f},atrim=0:{dur_escena:.3f}[voice]"
+        )
+        audio_labels.append("[voice]")
+
+    if tiene_musica_escena:
+        if ini_mus_e > 0.0:
+            try:
+                info_me = obtener_info_media(Path(ruta_mus_e))
+                dur_me = float(info_me.get("duracion", 0.0))
+                if dur_me > 0.5 and ini_mus_e >= dur_me:
+                    ini_mus_e = max(0.0, dur_me - 0.5)
+            except Exception:
+                pass
+        idx_me = next_idx
+        next_idx += 1
+        inputs.extend(["-stream_loop", "-1", "-i", str(ruta_mus_e)])
+        cad_me = []
+        if ini_mus_e > 0.0:
+            cad_me.append(f"atrim=start={ini_mus_e:.3f}")
+            cad_me.append("asetpts=PTS-STARTPTS")
+        if abs(vel_mus_e - 1.0) > 0.001:
+            cad_me.append(f"atempo={vel_mus_e:.4f}")
+        cad_me.extend([
+            f"atrim=0:{dur_escena:.3f}",
+            "asetpts=PTS-STARTPTS",
+            "aresample=44100",
+            "aformat=channel_layouts=stereo",
+            f"volume={vol_mus_e:.2f}"
+        ])
+        if ini_mus_e > 0.0:
+            cad_me.append("afade=t=in:st=0:d=0.06")
+        if dur_escena > 1.0:
+            d_fo = min(0.15, dur_escena * 0.1)
+            cad_me.append(f"afade=t=out:st={max(0.0, dur_escena - d_fo):.3f}:d={d_fo:.3f}")
+        audio_filters.append(f"[{idx_me}:a]{','.join(cad_me)}[mus_e]")
+        audio_labels.append("[mus_e]")
+
+    if len(audio_labels) == 0:
+        audio_part = f"anullsrc=channel_layout=stereo:sample_rate=44100:d={dur_escena:.3f}[outa]"
+    elif len(audio_labels) == 1:
+        lbl = audio_labels[0]
+        audio_part = ";".join(audio_filters).rsplit(lbl, 1)[0] + "[outa]"
     else:
-        inputs = [*video_input_args, "-i", str(ruta_a)]
-        if video_con_sonido:
-            filter_complex = (
-                f"{v_graph_str};"
-                f"[0:a]{prefijo_atempo_v}volume={volumen_video:.2f},aresample=44100,aformat=channel_layouts=stereo[bg];"
-                f"[1:a]volume={volumen_voz:.2f},aresample=44100,aformat=channel_layouts=stereo[voice];"
-                f"[bg][voice]amix=inputs=2:duration=longest:normalize=0[outa]"
-            )
-        else:
-            filter_complex = (
-                f"{v_graph_str};"
-                f"[1:a]volume={volumen_voz:.2f},aresample=44100,aformat=channel_layouts=stereo[outa]"
-            )
+        audio_part = (
+            ";".join(audio_filters)
+            + f";{''.join(audio_labels)}amix=inputs={len(audio_labels)}:duration=longest:dropout_transition=0:normalize=0,atrim=0:{dur_escena:.3f}[outa]"
+        )
+
+    filter_complex = f"{v_graph_str};{audio_part}"
         
     cmd = [
         "ffmpeg", "-y",
