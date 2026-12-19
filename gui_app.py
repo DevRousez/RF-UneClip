@@ -71,7 +71,7 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
 
         # 1b. API: Versión del servidor
         if path == "/api/version":
-            self.responder_json({"version": "6.0", "musica_continua": True, "musica_por_escena": True, "recorte_inicio_fin": True, "marca_agua_canal": True, "encuadre": True, "recorte_musica": True, "control_velocidad": True})
+            self.responder_json({"version": "6.1", "musica_continua": True, "musica_por_escena": True, "recorte_inicio_fin": True, "efectos_aleatorios_imagenes": True, "marca_agua_canal": True, "encuadre": True, "recorte_musica": True, "control_velocidad": True})
             return
 
         # 1c. API: Obtener configuración de marca de agua del canal
@@ -710,7 +710,6 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             }
             if video_editor.es_imagen(f_extra):
                 nueva_esc["duracion"] = 5.0
-                nueva_esc["efecto"] = "zoom_in"
             escenas_limpias.append(nueva_esc)
             numeros_cubiertos.add(num_f)
             guion_modificado = True
@@ -729,6 +728,11 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
             if [e.get("video") for e in escenas_ordenadas] != [e.get("video") for e in escenas_limpias]:
                 escenas_limpias = escenas_ordenadas
                 guion_modificado = True
+
+        # 2c. Asignar automáticamente efectos aleatorios sin repetir a escenas de imagen recién detectadas
+        # (y garantizar que la última escena de imagen siempre lleve 'zoom_in')
+        if video_editor.asignar_efectos_aleatorios_imagenes(escenas_limpias, solo_sin_efecto=True):
+            guion_modificado = True
 
         if len(escenas_limpias) != len(guion["escenas"]) or guion_modificado:
             guion["escenas"] = escenas_limpias
@@ -923,8 +927,9 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
                             if video_editor.es_imagen(nombre):
                                 if "duracion" not in escenas_g[idx_e]:
                                     escenas_g[idx_e]["duracion"] = 5.0
-                                if not escenas_g[idx_e].get("efecto"):
-                                    escenas_g[idx_e]["efecto"] = "zoom_in"
+                                if not escenas_g[idx_e].get("efecto") or escenas_g[idx_e].get("efecto") == "none":
+                                    escenas_g[idx_e]["efecto"] = ""
+                                    video_editor.asignar_efectos_aleatorios_imagenes(escenas_g, solo_sin_efecto=True)
                             with open(ruta_guion, "w", encoding="utf-8") as fg:
                                 json.dump(guion, fg, indent=2, ensure_ascii=False)
                 except Exception:

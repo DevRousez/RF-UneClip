@@ -17,6 +17,7 @@ import os
 import sys
 import re
 import json
+import random
 import shutil
 import asyncio
 import argparse
@@ -228,6 +229,76 @@ def obtener_directorio_canales_defecto() -> Path:
 EXTENSIONES_VIDEO = {".mp4", ".mov", ".mkv", ".webm"}
 EXTENSIONES_IMAGEN = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 EXTENSIONES_MEDIA_ESCENA = EXTENSIONES_VIDEO | EXTENSIONES_IMAGEN
+
+EFECTOS_CAMARA_VALIDOS = (
+    "zoom_in",
+    "zoom_out",
+    "zoom_in_fast",
+    "pan_right",
+    "pan_left",
+    "pan_up",
+    "pan_down",
+    "zoom_in_left",
+    "zoom_in_right",
+    "zoom_in_up",
+    "zoom_in_down",
+    "diag_right",
+    "diag_left",
+)
+
+
+def asignar_efectos_aleatorios_imagenes(escenas: List[Dict[str, Any]], solo_sin_efecto: bool = False) -> bool:
+    """
+    Asigna efectos de cámara aleatorios sin repetirse a todas las escenas de imagen.
+    - Si hay más escenas de imagen que efectos disponibles, reinicia nuevamente con el mismo orden.
+    - La última escena de imagen SIEMPRE lleva 'zoom_in' (Zoom hacia adentro).
+    Retorna True si se modificó alguna escena.
+    """
+    indices_img = [i for i, e in enumerate(escenas) if isinstance(e, dict) and es_imagen(e.get("video", ""))]
+    if not indices_img:
+        return False
+
+    modificado = False
+    ultimo_idx = indices_img[-1]
+    anteriores = indices_img[:-1]
+
+    # Construir un orden aleatorio sin repeticiones para este ciclo
+    orden_ciclo = list(EFECTOS_CAMARA_VALIDOS)
+    random.shuffle(orden_ciclo)
+
+    # Si solo rellenamos escenas sin efecto, priorizar los efectos aún no usados por otras escenas
+    if solo_sin_efecto:
+        usados = [
+            str(escenas[i].get("efecto", "")).strip()
+            for i in anteriores
+            if str(escenas[i].get("efecto", "")).strip() in EFECTOS_CAMARA_VALIDOS
+        ]
+        no_usados = [fx for fx in orden_ciclo if fx not in usados]
+        orden_ciclo = no_usados + [fx for fx in orden_ciclo if fx in usados]
+
+    pos_ciclo = 0
+    for pos, idx_e in enumerate(anteriores):
+        esc = escenas[idx_e]
+        efecto_actual = str(esc.get("efecto", "") or "").strip()
+        if solo_sin_efecto and efecto_actual in EFECTOS_CAMARA_VALIDOS:
+            continue
+        fx = orden_ciclo[pos_ciclo % len(orden_ciclo)]
+        pos_ciclo += 1
+        # Evitar que la penúltima escena repita 'zoom_in' justo antes de la última escena
+        if pos == len(anteriores) - 1 and fx == "zoom_in" and len(orden_ciclo) > 1:
+            fx = next((c for c in orden_ciclo if c != "zoom_in"), "zoom_out")
+        if esc.get("efecto") != fx:
+            esc["efecto"] = fx
+            modificado = True
+
+    # Regla fija: la última escena de imagen SIEMPRE tiene Zoom hacia adentro
+    esc_final = escenas[ultimo_idx]
+    if (not solo_sin_efecto) or (str(esc_final.get("efecto", "") or "").strip() not in EFECTOS_CAMARA_VALIDOS):
+        if esc_final.get("efecto") != "zoom_in":
+            esc_final["efecto"] = "zoom_in"
+            modificado = True
+
+    return modificado
 
 
 def es_imagen(ruta_o_nombre: Any) -> bool:
@@ -1242,7 +1313,7 @@ def procesar_escena(
 
     if es_img:
         total_frames = max(1, int(round(dur_escena * FPS_DEFECTO)))
-        if efecto in ("zoom_in", "zoom_out", "zoom_in_fast", "pan_left", "pan_right"):
+        if efecto in EFECTOS_CAMARA_VALIDOS:
             # Entrada de 1 solo fotograma -> zoompan genera los 'total_frames' fluidos a 24fps (muy rápido)
             video_input_args = ["-i", str(ruta_v)]
             w_work = ancho * 2
@@ -1257,8 +1328,24 @@ def procesar_escena(
                 zp = f"zoompan=z='1.25-0.25*on/{total_frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={total_frames}:s={ancho}x{alto}:fps={FPS_DEFECTO}"
             elif efecto == "pan_right":
                 zp = f"zoompan=z='1.18':x='(iw-iw/zoom)*on/{total_frames}':y='ih/2-(ih/zoom/2)':d={total_frames}:s={ancho}x{alto}:fps={FPS_DEFECTO}"
-            else:  # pan_left
+            elif efecto == "pan_left":
                 zp = f"zoompan=z='1.18':x='(iw-iw/zoom)*(1-on/{total_frames})':y='ih/2-(ih/zoom/2)':d={total_frames}:s={ancho}x{alto}:fps={FPS_DEFECTO}"
+            elif efecto == "pan_up":
+                zp = f"zoompan=z='1.18':x='iw/2-(iw/zoom/2)':y='(ih-ih/zoom)*(1-on/{total_frames})':d={total_frames}:s={ancho}x{alto}:fps={FPS_DEFECTO}"
+            elif efecto == "pan_down":
+                zp = f"zoompan=z='1.18':x='iw/2-(iw/zoom/2)':y='(ih-ih/zoom)*on/{total_frames}':d={total_frames}:s={ancho}x{alto}:fps={FPS_DEFECTO}"
+            elif efecto == "zoom_in_left":
+                zp = f"zoompan=z='1+0.28*on/{total_frames}':x='(iw-iw/zoom)*0.15':y='ih/2-(ih/zoom/2)':d={total_frames}:s={ancho}x{alto}:fps={FPS_DEFECTO}"
+            elif efecto == "zoom_in_right":
+                zp = f"zoompan=z='1+0.28*on/{total_frames}':x='(iw-iw/zoom)*0.85':y='ih/2-(ih/zoom/2)':d={total_frames}:s={ancho}x{alto}:fps={FPS_DEFECTO}"
+            elif efecto == "zoom_in_up":
+                zp = f"zoompan=z='1+0.28*on/{total_frames}':x='iw/2-(iw/zoom/2)':y='(ih-ih/zoom)*0.15':d={total_frames}:s={ancho}x{alto}:fps={FPS_DEFECTO}"
+            elif efecto == "zoom_in_down":
+                zp = f"zoompan=z='1+0.28*on/{total_frames}':x='iw/2-(iw/zoom/2)':y='(ih-ih/zoom)*0.85':d={total_frames}:s={ancho}x{alto}:fps={FPS_DEFECTO}"
+            elif efecto == "diag_right":
+                zp = f"zoompan=z='1.12+0.18*on/{total_frames}':x='(iw-iw/zoom)*on/{total_frames}':y='(ih-ih/zoom)*on/{total_frames}':d={total_frames}:s={ancho}x{alto}:fps={FPS_DEFECTO}"
+            else:  # diag_left
+                zp = f"zoompan=z='1.30-0.18*on/{total_frames}':x='(iw-iw/zoom)*(1-on/{total_frames})':y='(ih-ih/zoom)*on/{total_frames}':d={total_frames}:s={ancho}x{alto}:fps={FPS_DEFECTO}"
             video_filters.append(zp)
         else:
             # Imagen fija sin efecto -> loop directo a 24fps respetando el modo de encuadre
@@ -1271,7 +1358,7 @@ def procesar_escena(
                 video_filters.append(f"scale={ancho}:{alto}:force_original_aspect_ratio=increase,crop={ancho}:{alto},setsar=1,fps={FPS_DEFECTO}")
     else:
         video_input_args = ["-i", str(ruta_v)]
-        if efecto in ("zoom_in", "zoom_out", "zoom_in_fast", "pan_left", "pan_right"):
+        if efecto in EFECTOS_CAMARA_VALIDOS:
             # Efecto de cámara suave sobre video
             if cambiar_vel_v:
                 video_filters.append(f"setpts=PTS/{vel_v:.4f}")
@@ -1287,8 +1374,24 @@ def procesar_escena(
                 video_filters.append(f"scale=w='trunc(iw*(1.20-0.20*min(t/{dur_safe:.3f},1))/2)*2':h=-2:eval=frame,crop={ancho}:{alto}")
             elif efecto == "pan_right":
                 video_filters.append(f"scale=w='trunc(iw*1.16/2)*2':h=-2,crop={ancho}:{alto}:x='(iw-{ancho})*min(t/{dur_safe:.3f},1)':y='(ih-{alto})/2'")
-            else:  # pan_left
+            elif efecto == "pan_left":
                 video_filters.append(f"scale=w='trunc(iw*1.16/2)*2':h=-2,crop={ancho}:{alto}:x='(iw-{ancho})*(1-min(t/{dur_safe:.3f},1))':y='(ih-{alto})/2'")
+            elif efecto == "pan_up":
+                video_filters.append(f"scale=w='trunc(iw*1.16/2)*2':h=-2,crop={ancho}:{alto}:x='(iw-{ancho})/2':y='(ih-{alto})*(1-min(t/{dur_safe:.3f},1))'")
+            elif efecto == "pan_down":
+                video_filters.append(f"scale=w='trunc(iw*1.16/2)*2':h=-2,crop={ancho}:{alto}:x='(iw-{ancho})/2':y='(ih-{alto})*min(t/{dur_safe:.3f},1)'")
+            elif efecto == "zoom_in_left":
+                video_filters.append(f"scale=w='trunc(iw*(1+0.24*min(t/{dur_safe:.3f},1))/2)*2':h=-2:eval=frame,crop={ancho}:{alto}:x='(iw-{ancho})*0.15':y='(ih-{alto})/2'")
+            elif efecto == "zoom_in_right":
+                video_filters.append(f"scale=w='trunc(iw*(1+0.24*min(t/{dur_safe:.3f},1))/2)*2':h=-2:eval=frame,crop={ancho}:{alto}:x='(iw-{ancho})*0.85':y='(ih-{alto})/2'")
+            elif efecto == "zoom_in_up":
+                video_filters.append(f"scale=w='trunc(iw*(1+0.24*min(t/{dur_safe:.3f},1))/2)*2':h=-2:eval=frame,crop={ancho}:{alto}:x='(iw-{ancho})/2':y='(ih-{alto})*0.15'")
+            elif efecto == "zoom_in_down":
+                video_filters.append(f"scale=w='trunc(iw*(1+0.24*min(t/{dur_safe:.3f},1))/2)*2':h=-2:eval=frame,crop={ancho}:{alto}:x='(iw-{ancho})/2':y='(ih-{alto})*0.85'")
+            elif efecto == "diag_right":
+                video_filters.append(f"scale=w='trunc(iw*(1.12+0.16*min(t/{dur_safe:.3f},1))/2)*2':h=-2:eval=frame,crop={ancho}:{alto}:x='(iw-{ancho})*min(t/{dur_safe:.3f},1)':y='(ih-{alto})*min(t/{dur_safe:.3f},1)'")
+            else:  # diag_left
+                video_filters.append(f"scale=w='trunc(iw*(1.28-0.16*min(t/{dur_safe:.3f},1))/2)*2':h=-2:eval=frame,crop={ancho}:{alto}:x='(iw-{ancho})*(1-min(t/{dur_safe:.3f},1))':y='(ih-{alto})*min(t/{dur_safe:.3f},1)'")
         else:
             # Video estándar sin efecto de movimiento respetando el modo de encuadre
             if modo_encuadre == "blur":

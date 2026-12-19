@@ -584,7 +584,7 @@ textarea.form-control {
   background-color: #111827;
 }
 
-/* Efectos de cámara en vivo en el visor (Ken Burns / Zoom / Paneo) */
+/* Efectos de cámara en vivo en el visor (Ken Burns / Zoom / Paneo / Diagonales) */
 @keyframes kb-zoom-in {
   from { transform: scale(1.0); }
   to { transform: scale(1.25); }
@@ -605,6 +605,38 @@ textarea.form-control {
   from { transform: scale(1.18) translateX(6%); }
   to { transform: scale(1.18) translateX(-6%); }
 }
+@keyframes kb-pan-up {
+  from { transform: scale(1.18) translateY(6%); }
+  to { transform: scale(1.18) translateY(-6%); }
+}
+@keyframes kb-pan-down {
+  from { transform: scale(1.18) translateY(-6%); }
+  to { transform: scale(1.18) translateY(6%); }
+}
+@keyframes kb-zoom-in-left {
+  from { transform: scale(1.0) translateX(0%); }
+  to { transform: scale(1.28) translateX(7%); }
+}
+@keyframes kb-zoom-in-right {
+  from { transform: scale(1.0) translateX(0%); }
+  to { transform: scale(1.28) translateX(-7%); }
+}
+@keyframes kb-zoom-in-up {
+  from { transform: scale(1.0) translateY(0%); }
+  to { transform: scale(1.28) translateY(7%); }
+}
+@keyframes kb-zoom-in-down {
+  from { transform: scale(1.0) translateY(0%); }
+  to { transform: scale(1.28) translateY(-7%); }
+}
+@keyframes kb-diag-right {
+  from { transform: scale(1.12) translate(-4%, -4%); }
+  to { transform: scale(1.30) translate(4%, 4%); }
+}
+@keyframes kb-diag-left {
+  from { transform: scale(1.30) translate(4%, -4%); }
+  to { transform: scale(1.12) translate(-4%, 4%); }
+}
 
 .fx-zoom_in {
   animation: kb-zoom-in var(--fx-dur, 5s) linear forwards;
@@ -620,6 +652,30 @@ textarea.form-control {
 }
 .fx-pan_left {
   animation: kb-pan-left var(--fx-dur, 5s) linear forwards;
+}
+.fx-pan_up {
+  animation: kb-pan-up var(--fx-dur, 5s) linear forwards;
+}
+.fx-pan_down {
+  animation: kb-pan-down var(--fx-dur, 5s) linear forwards;
+}
+.fx-zoom_in_left {
+  animation: kb-zoom-in-left var(--fx-dur, 5s) linear forwards;
+}
+.fx-zoom_in_right {
+  animation: kb-zoom-in-right var(--fx-dur, 5s) linear forwards;
+}
+.fx-zoom_in_up {
+  animation: kb-zoom-in-up var(--fx-dur, 5s) linear forwards;
+}
+.fx-zoom_in_down {
+  animation: kb-zoom-in-down var(--fx-dur, 5s) linear forwards;
+}
+.fx-diag_right {
+  animation: kb-diag-right var(--fx-dur, 5s) linear forwards;
+}
+.fx-diag_left {
+  animation: kb-diag-left var(--fx-dur, 5s) linear forwards;
 }
 .fx-paused {
   animation-play-state: paused !important;

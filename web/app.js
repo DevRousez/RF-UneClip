@@ -16,7 +16,24 @@ const selectProyecto = document.getElementById("selectProyecto");
 const btnNuevoProyecto = document.getElementById("btnNuevoProyecto");
 const btnGuardarGuion = document.getElementById("btnGuardarGuion");
 const btnAgregarEscena = document.getElementById("btnAgregarEscena");
+const btnAutoEfectosImagenes = document.getElementById("btnAutoEfectosImagenes");
 const btnComenzarEdicion = document.getElementById("btnComenzarEdicion");
+
+const EFECTOS_CAMARA_CATALOGO = [
+  { id: "zoom_in", label: "🔍 Zoom adentro", corto: "🔍 Zoom+" },
+  { id: "zoom_out", label: "🔎 Zoom afuera", corto: "🔎 Zoom-" },
+  { id: "zoom_in_fast", label: "⚡ Zoom rápido", corto: "⚡ Zoom++" },
+  { id: "pan_right", label: "➡️ Paneo derecha", corto: "➡️ Pan→" },
+  { id: "pan_left", label: "⬅️ Paneo izquierda", corto: "⬅️ Pan←" },
+  { id: "pan_up", label: "⬆️ Paneo arriba", corto: "⬆️ Pan↑" },
+  { id: "pan_down", label: "⬇️ Paneo abajo", corto: "⬇️ Pan↓" },
+  { id: "zoom_in_left", label: "↖️ Zoom + Izquierda", corto: "↖️ Zoom↖" },
+  { id: "zoom_in_right", label: "↗️ Zoom + Derecha", corto: "↗️ Zoom↗" },
+  { id: "zoom_in_up", label: "⏫ Zoom + Subir", corto: "⏫ Zoom↑" },
+  { id: "zoom_in_down", label: "⏬ Zoom + Bajar", corto: "⏬ Zoom↓" },
+  { id: "diag_right", label: "↘️ Diagonal Der. + Zoom", corto: "↘️ Diag↘" },
+  { id: "diag_left", label: "↙️ Diagonal Izq. + Alejar", corto: "↙️ Diag↙" }
+];
 const contenedorEscenas = document.getElementById("contenedorEscenas");
 const selectFormato = document.getElementById("selectFormato");
 const selectEncuadre = document.getElementById("selectEncuadre");
@@ -997,11 +1014,7 @@ function renderizarProyecto() {
           <span>✨ Efecto:</span>
           <select class="form-control select-efecto-escena" data-index="${idx}" title="Movimiento de cámara sobre la imagen o video">
             <option value="none" ${efectoActual === 'none' ? 'selected' : ''}>Fijo (Sin efecto)</option>
-            <option value="zoom_in" ${efectoActual === 'zoom_in' ? 'selected' : ''}>🔍 Zoom adentro</option>
-            <option value="zoom_in_fast" ${efectoActual === 'zoom_in_fast' ? 'selected' : ''}>⚡ Zoom rápido</option>
-            <option value="zoom_out" ${efectoActual === 'zoom_out' ? 'selected' : ''}>🔎 Zoom afuera</option>
-            <option value="pan_right" ${efectoActual === 'pan_right' ? 'selected' : ''}>➡️ Paneo derecha</option>
-            <option value="pan_left" ${efectoActual === 'pan_left' ? 'selected' : ''}>⬅️ Paneo izquierda</option>
+            ${EFECTOS_CAMARA_CATALOGO.map(fx => `<option value="${fx.id}" ${efectoActual === fx.id ? 'selected' : ''}>${fx.label}</option>`).join('')}
           </select>
         </div>
         ${esImg ? `
@@ -1444,7 +1457,50 @@ function aplicarPresetTexto(preset) {
 
 function limpiarClasesEfecto(el) {
   if (!el) return;
-  el.classList.remove("fx-zoom_in", "fx-zoom_in_fast", "fx-zoom_out", "fx-pan_left", "fx-pan_right", "fx-paused");
+  el.classList.remove(
+    ...EFECTOS_CAMARA_CATALOGO.map(fx => `fx-${fx.id}`),
+    "fx-paused"
+  );
+}
+
+async function asignarEfectosAleatoriosImagenesUI() {
+  if (!datosProyecto || !datosProyecto.guion || !Array.isArray(datosProyecto.guion.escenas)) return;
+  const escenas = datosProyecto.guion.escenas;
+  const indicesImg = [];
+  escenas.forEach((esc, idx) => {
+    if (esEscenaImagen(esc)) indicesImg.push(idx);
+  });
+
+  if (indicesImg.length === 0) {
+    mostrarNotificacion("No hay escenas de imagen en este proyecto para asignar efectos aleatorios.", "info");
+    return;
+  }
+
+  // Barajar el catálogo completo (Fisher-Yates) para un orden aleatorio sin repeticiones
+  const ordenCiclo = EFECTOS_CAMARA_CATALOGO.map(fx => fx.id);
+  for (let i = ordenCiclo.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [ordenCiclo[i], ordenCiclo[j]] = [ordenCiclo[j], ordenCiclo[i]];
+  }
+
+  const ultimoIdx = indicesImg[indicesImg.length - 1];
+  const anteriores = indicesImg.slice(0, -1);
+
+  anteriores.forEach((idxEsc, pos) => {
+    let fx = ordenCiclo[pos % ordenCiclo.length];
+    // Evitar repetir 'zoom_in' justo antes de la última escena
+    if (pos === anteriores.length - 1 && fx === "zoom_in" && ordenCiclo.length > 1) {
+      fx = ordenCiclo.find(c => c !== "zoom_in") || "zoom_out";
+    }
+    escenas[idxEsc].efecto = fx;
+  });
+
+  // Regla fija: la última escena de imagen SIEMPRE lleva Zoom hacia adentro
+  escenas[ultimoIdx].efecto = "zoom_in";
+
+  renderizarProyecto();
+  await guardarGuion(true);
+  mostrarNotificacion(`🎲 Efectos aleatorios sin repetir asignados a ${indicesImg.length} imagen(es) (Escena #${ultimoIdx + 1} final: 🔍 Zoom adentro).`);
 }
 
 function aplicarEfectoPreview(el, efecto, duracion, reproduciendo = true) {
@@ -2036,13 +2092,7 @@ function actualizarLineaTiempo() {
     clipV.className = `timeline-clip clip-video ${estaActiva ? 'active-timeline-clip' : ''}`;
     clipV.dataset.sceneIndex = idx;
     const volVid = parseFloat(selectVolumenVideo.value);
-    const mapaFx = {
-      zoom_in: "🔍 Zoom+",
-      zoom_in_fast: "⚡ Zoom++",
-      zoom_out: "🔎 Zoom-",
-      pan_right: "➡️ Pan→",
-      pan_left: "⬅️ Pan←"
-    };
+    const mapaFx = Object.fromEntries(EFECTOS_CAMARA_CATALOGO.map(fx => [fx.id, fx.corto]));
     const fxTxt = escena.efecto && mapaFx[escena.efecto] ? ` • ${mapaFx[escena.efecto]}` : "";
     const estadoAudioVideo = esImg ? `🖼️ Img${fxTxt}` : (volVid === 0 ? `🔇 Mute${fxTxt}` : `🔊 ${Math.round(volVid * 100)}%${fxTxt}`);
     clipV.innerHTML = `<span>${esImg ? '🖼️' : '🎬'} Escena ${idx + 1} (${escena.video}) [${estadoAudioVideo}]</span><span class="clip-badge">${durV.toFixed(1)}s</span>`;
@@ -2574,6 +2624,13 @@ async function guardarGuion(silencioso = false) {
 }
 
 btnGuardarGuion.addEventListener("click", () => guardarGuion(false));
+
+if (btnAutoEfectosImagenes) {
+  btnAutoEfectosImagenes.addEventListener("click", (e) => {
+    e.preventDefault();
+    asignarEfectosAleatoriosImagenesUI();
+  });
+}
 
 async function agregarNuevaEscena() {
   if (!datosProyecto || !datosProyecto.guion) {
