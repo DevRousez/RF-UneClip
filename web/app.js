@@ -3574,7 +3574,7 @@ function actualizarVistaConfigIA(forzarMostrarPanel = null) {
   const inputKey = document.getElementById("inputApiKeyIA");
 
   const prov = selProv ? selProv.value : (estadoConfigIA.proveedor || "gemini");
-  const infoProv = (estadoConfigIA.proveedores && estadoConfigIA.proveedores[prov]) || { tiene_key: false, mascara: "", modelos: ["gemini-2.5-flash"] };
+  const infoProv = (estadoConfigIA.proveedores && estadoConfigIA.proveedores[prov]) || { tiene_key: false, mascara: "", modelos: ["gemini-3.5-flash-lite"] };
 
   if (selMod) {
     const modPrev = selMod.value || estadoConfigIA.modelo;
@@ -3761,6 +3761,9 @@ async function ejecutarEdicionConIA(renderizarAlTerminar = false) {
     if (data.proyecto_actualizado) {
       datosProyecto = data.proyecto_actualizado;
       renderizarProyecto();
+    }
+    if (data.modelo && estadoConfigIA && data.modelo !== estadoConfigIA.modelo) {
+      cargarConfiguracionIA(false);
     }
 
     const notaVis = data.miniaturas_analizadas > 0 ? ` (👁️ ${data.miniaturas_analizadas} escenas analizadas visualmente)` : "";

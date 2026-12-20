@@ -12,6 +12,7 @@ las imágenes o fotogramas de cada escena).
 =============================================================================
 """
 
+import re
 import json
 import base64
 import shutil
@@ -26,9 +27,10 @@ import video_editor
 
 PROVEEDORES_MODELOS = {
     "gemini": [
-        "gemini-2.5-flash",
-        "gemini-2.5-pro",
-        "gemini-2.0-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-3.5-pro",
+        "gemini-3-flash-preview",
     ],
     "openai": [
         "gpt-4o-mini",
@@ -38,6 +40,57 @@ PROVEEDORES_MODELOS = {
         "llama-3.3-70b-versatile",
     ],
 }
+
+_CACHE_MODELOS_GEMINI: List[str] = []
+
+
+def _descubrir_modelos_gemini(api_key: str) -> List[str]:
+    """Consulta en vivo los modelos compatibles con generateContent habilitados para esta API Key."""
+    global _CACHE_MODELOS_GEMINI
+    if not api_key:
+        return []
+    url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
+    try:
+        req = urllib.request.Request(url, method="GET")
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        encontrados = []
+        excluir = ("embedding", "imagen", "veo", "aqa", "tts", "audio", "robotics", "learnlm")
+        for m in data.get("models", []):
+            metodos = m.get("supportedGenerationMethods", []) or []
+            if "generateContent" not in metodos:
+                continue
+            nombre = str(m.get("name", "")).replace("models/", "").strip()
+            if not nombre.startswith("gemini-"):
+                continue
+            if any(x in nombre.lower() for x in excluir):
+                continue
+            encontrados.append(nombre)
+
+        if encontrados:
+            # Ordenar priorizando 3.5-flash-lite / 3.5-flash / modelos más recientes flash
+            def _prio(n: str) -> Tuple[int, str]:
+                nl = n.lower()
+                if nl == "gemini-3.5-flash-lite":
+                    return (0, nl)
+                if nl.startswith("gemini-3.5-flash"):
+                    return (1, nl)
+                if "3.5" in nl and "flash" in nl:
+                    return (2, nl)
+                if "3.5" in nl:
+                    return (3, nl)
+                if "3" in nl and "flash" in nl:
+                    return (4, nl)
+                if "flash" in nl:
+                    return (5, nl)
+                return (6, nl)
+
+            ordenados = sorted(set(encontrados), key=_prio)
+            _CACHE_MODELOS_GEMINI = ordenados
+            return ordenados
+    except Exception:
+        pass
+    return _CACHE_MODELOS_GEMINI
 
 VOCES_VALIDAS = {
     "es-MX-DaliaNeural",
@@ -75,14 +128,31 @@ def obtener_config_ia_publica() -> Dict[str, Any]:
     proveedor = ia.get("proveedor", "gemini")
     if proveedor not in PROVEEDORES_MODELOS:
         proveedor = "gemini"
-    modelos_prov = PROVEEDORES_MODELOS[proveedor]
-    modelo = ia.get("modelo") or modelos_prov[0]
-    if modelo not in modelos_prov:
-        modelo = modelos_prov[0]
 
     keys = ia.get("keys", {}) if isinstance(ia.get("keys"), dict) else {}
+    key_gemini = str(keys.get("gemini", "") or "").strip()
+    modelos_gemini = list(PROVEEDORES_MODELOS["gemini"])
+    if key_gemini:
+        vivos = _CACHE_MODELOS_GEMINI or _descubrir_modelos_gemini(key_gemini)
+        if vivos:
+            modelos_gemini = vivos + [m for m in modelos_gemini if m not in vivos]
+
+    mapa_modelos = dict(PROVEEDORES_MODELOS)
+    mapa_modelos["gemini"] = modelos_gemini
+
+    modelos_prov = mapa_modelos[proveedor]
+    modelo_guardado = str(ia.get("modelo") or "").strip()
+    # Migrar modelos 2.x retirados para cuentas nuevas al modelo activo recomendado
+    if proveedor == "gemini" and modelo_guardado in ("gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"):
+        modelo_guardado = modelos_prov[0]
+        ia["modelo"] = modelo_guardado
+        cfg["ia_config"] = ia
+        video_editor.guardar_config(cfg)
+
+    modelo = modelo_guardado if modelo_guardado in modelos_prov else modelos_prov[0]
+
     estado_proveedores = {}
-    for prov, lista_mod in PROVEEDORES_MODELOS.items():
+    for prov, lista_mod in mapa_modelos.items():
         k_val = str(keys.get(prov, "") or "").strip()
         estado_proveedores[prov] = {
             "tiene_key": bool(k_val),
@@ -106,6 +176,7 @@ def guardar_config_ia(
     eliminar_key: bool = False,
 ) -> Dict[str, Any]:
     """Guarda proveedor, modelo y API Key local en config.json (ignorado por git)."""
+    global _CACHE_MODELOS_GEMINI
     cfg = video_editor.cargar_config()
     if "ia_config" not in cfg or not isinstance(cfg["ia_config"], dict):
         cfg["ia_config"] = {}
@@ -118,16 +189,21 @@ def guardar_config_ia(
         prov = "gemini"
     ia["proveedor"] = prov
 
-    modelos_prov = PROVEEDORES_MODELOS[prov]
-    if modelo and modelo in modelos_prov:
-        ia["modelo"] = modelo
-    elif ia.get("modelo") not in modelos_prov:
-        ia["modelo"] = modelos_prov[0]
-
     if eliminar_key:
         ia["keys"][prov] = ""
+        if prov == "gemini":
+            _CACHE_MODELOS_GEMINI = []
     elif api_key is not None and str(api_key).strip():
         ia["keys"][prov] = str(api_key).strip()
+        if prov == "gemini":
+            _CACHE_MODELOS_GEMINI = []
+            _descubrir_modelos_gemini(ia["keys"][prov])
+
+    modelos_validos = (_CACHE_MODELOS_GEMINI + PROVEEDORES_MODELOS["gemini"]) if prov == "gemini" else PROVEEDORES_MODELOS[prov]
+    if modelo and (modelo in modelos_validos or modelo.startswith("gemini-")):
+        ia["modelo"] = modelo
+    elif ia.get("modelo") not in modelos_validos:
+        ia["modelo"] = modelos_validos[0]
 
     video_editor.guardar_config(cfg)
     return obtener_config_ia_publica()
@@ -270,8 +346,7 @@ def _llamar_gemini(
     system_prompt: str,
     user_payload_text: str,
     miniaturas_escenas: List[Tuple[int, str]],
-) -> Dict[str, Any]:
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent?key={api_key}"
+) -> Tuple[Dict[str, Any], str]:
     parts: List[Dict[str, Any]] = [{"text": user_payload_text}]
     for num_esc, b64_jpg in miniaturas_escenas:
         parts.append({"text": f"[Vista visual de la Escena #{num_esc}]:"})
@@ -282,40 +357,80 @@ def _llamar_gemini(
             }
         })
 
-    body = {
+    body_bytes = json.dumps({
         "systemInstruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"role": "user", "parts": parts}],
         "generationConfig": {
             "temperature": 0.35,
             "responseMimeType": "application/json",
         },
-    }
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    try:
+    }).encode("utf-8")
+
+    def _invocar(mod_id: str) -> Dict[str, Any]:
+        mod_limpio = mod_id.replace("models/", "").strip()
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{mod_limpio}:generateContent?key={api_key}"
+        req = urllib.request.Request(
+            url,
+            data=body_bytes,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
         with urllib.request.urlopen(req, timeout=65) as resp:
-            raw = json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as e:
-        detalle = e.read().decode("utf-8", errors="ignore")
+            return json.loads(resp.read().decode("utf-8"))
+
+    candidatos_probar = [modelo.replace("models/", "").strip()]
+    ultimo_error_msg = ""
+    raw = None
+    modelo_exitoso = candidatos_probar[0]
+
+    idx_c = 0
+    while idx_c < len(candidatos_probar):
+        mod_actual = candidatos_probar[idx_c]
+        idx_c += 1
         try:
-            err_json = json.loads(detalle)
-            msg = err_json.get("error", {}).get("message", detalle)
-        except Exception:
-            msg = detalle or str(e)
-        raise RuntimeError(f"Error de Gemini API ({e.code}): {msg}")
-    except Exception as e:
-        raise RuntimeError(f"Error de conexión con Gemini API: {e}")
+            raw = _invocar(mod_actual)
+            modelo_exitoso = mod_actual
+            break
+        except urllib.error.HTTPError as e:
+            detalle = e.read().decode("utf-8", errors="ignore")
+            try:
+                err_json = json.loads(detalle)
+                msg = err_json.get("error", {}).get("message", detalle)
+            except Exception:
+                msg = detalle or str(e)
+            ultimo_error_msg = f"Error de Gemini API ({e.code}): {msg}"
+
+            # Si el modelo dio 404 (no disponible para cuentas nuevas o renombrado), auto-descubrir reemplazo
+            if e.code == 404 and idx_c == 1:
+                m_sug = re.search(r"use\s+models/([a-zA-Z0-9._-]+)", msg, re.IGNORECASE)
+                if m_sug:
+                    sug = m_sug.group(1).strip()
+                    if sug and sug not in candidatos_probar:
+                        candidatos_probar.append(sug)
+                for fb in ["gemini-3.5-flash-lite", "gemini-3.5-flash"]:
+                    if fb not in candidatos_probar:
+                        candidatos_probar.append(fb)
+                for vivo in _descubrir_modelos_gemini(api_key)[:3]:
+                    if vivo not in candidatos_probar:
+                        candidatos_probar.append(vivo)
+                continue
+            if idx_c >= len(candidatos_probar):
+                raise RuntimeError(ultimo_error_msg)
+        except Exception as e:
+            raise RuntimeError(f"Error de conexión con Gemini API: {e}")
+
+    if raw is None:
+        raise RuntimeError(ultimo_error_msg or "No se pudo invocar ningún modelo de Gemini.")
+
+    if modelo_exitoso != modelo:
+        guardar_config_ia("gemini", modelo=modelo_exitoso)
 
     candidatos = raw.get("candidates", [])
     if not candidatos:
         raise RuntimeError("Gemini no devolvió respuesta (verifica tu instrucción o cuota de API).")
     partes_resp = candidatos[0].get("content", {}).get("parts", [])
     texto_out = "".join(p.get("text", "") for p in partes_resp)
-    return _extraer_json_respuesta(texto_out)
+    return _extraer_json_respuesta(texto_out), modelo_exitoso
 
 
 def _llamar_openai_compatible(
@@ -644,7 +759,7 @@ def ejecutar_instruccion_ia(
     sys_prompt = _construir_system_prompt()
 
     if proveedor == "gemini":
-        plan = _llamar_gemini(api_key, modelo, sys_prompt, user_payload, miniaturas)
+        plan, modelo = _llamar_gemini(api_key, modelo, sys_prompt, user_payload, miniaturas)
     elif proveedor == "openai":
         plan = _llamar_openai_compatible(
             "https://api.openai.com/v1/chat/completions",
