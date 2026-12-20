@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>RF-UneClip ( AKDYA )</title>
-    <link rel="stylesheet" href="styles.css?v=6.1" />
+    <link rel="stylesheet" href="styles.css?v=6.2" />
   </head>
   <body>
     <!-- Encabezado Superior -->
@@ -45,6 +45,11 @@
             ➕ Nuevo
           </button>
         </div>
+
+        <!-- Botón de Director IA -->
+        <button class="btn btn-secondary btn-ai-director" id="btnAbrirDirectorIA" title="Editar el video automáticamente escribiendo instrucciones a Gemini / OpenAI / Groq">
+          🤖 Director IA
+        </button>
 
         <!-- Botón de Modo Compilado -->
         <button class="btn btn-secondary" id="btnAbrirCompilador">
@@ -1025,6 +1030,111 @@
       </div>
     </div>
 
+    <!-- Modal Flotante: Director IA (Edición automática por lenguaje natural) -->
+    <div class="modal" id="modalDirectorIA">
+      <div class="modal-content" style="width: 600px; max-width: 95vw;">
+        <div style="display: flex; justify-content: space-between; align-items: center; gap: 10px;">
+          <h3 style="margin: 0;">🤖 Director IA — Edición Inteligente</h3>
+          <button type="button" class="btn btn-secondary" id="btnToggleConfigIA" style="font-size: 11px; padding: 4px 9px;">
+            🔑 Configurar API Key
+          </button>
+        </div>
+        <p style="font-size: 12px; color: var(--text-muted); margin-top: -6px;">
+          Escríbele qué quieres hacer (crear guion, poner títulos, cambiar formato, velocidades, efectos o recortar canciones) y la IA configurará todo el proyecto por ti.
+        </p>
+
+        <!-- Estado resumido de API Key -->
+        <div id="iaEstadoBarra" class="ai-status-bar">
+          <span id="iaEstadoTexto">🔌 Verificando configuración de IA...</span>
+        </div>
+
+        <!-- Panel desplegable de Proveedor, Modelo y API Key -->
+        <div id="panelConfigIA" class="ai-config-panel" style="display: none;">
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
+            <div class="form-group" style="margin: 0;">
+              <label for="selectProveedorIA">🌐 Proveedor de IA:</label>
+              <select id="selectProveedorIA" class="form-control">
+                <option value="gemini" selected>Google Gemini (AI Studio) ⭐ Gratis</option>
+                <option value="openai">OpenAI (ChatGPT)</option>
+                <option value="groq">Groq (Llama 3.3 Ultra Rápido)</option>
+              </select>
+            </div>
+            <div class="form-group" style="margin: 0;">
+              <label for="selectModeloIA">🧠 Modelo:</label>
+              <select id="selectModeloIA" class="form-control">
+                <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group" style="margin: 0;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
+              <label for="inputApiKeyIA" style="margin: 0;">🔑 API Key (se guarda solo en tu PC):</label>
+              <a id="linkObtenerApiKey" href="https://aistudio.google.com/apikey" target="_blank" style="font-size: 11px; color: #38bdf8; text-decoration: none;">
+                ↗ Obtener API Key gratis en Google AI Studio
+              </a>
+            </div>
+            <div style="display: flex; gap: 6px; align-items: center;">
+              <input
+                type="password"
+                id="inputApiKeyIA"
+                class="form-control"
+                placeholder="Pega aquí tu API Key (ej. AIzaSy...)"
+                style="flex: 1; font-family: monospace;"
+              />
+              <button type="button" class="btn btn-primary" id="btnGuardarKeyIA" style="font-size: 12px; padding: 7px 12px; white-space: nowrap;">
+                💾 Guardar Key
+              </button>
+              <button type="button" class="btn btn-secondary" id="btnBorrarKeyIA" style="font-size: 12px; padding: 7px 9px; display: none;" title="Borrar API Key guardada">
+                🗑️
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sugerencias rápidas en 1 clic -->
+        <div>
+          <div style="font-size: 11px; font-weight: 700; color: var(--text-muted); margin-bottom: 6px; text-transform: uppercase;">Ideas rápidas (clic para rellenar):</div>
+          <div class="ai-presets-row">
+            <button type="button" class="btn-ai-chip" data-prompt="Analiza las escenas, crea una narración de misterio atrapante con voz de Jorge, activa títulos cortos impactantes arriba en amarillo con fondo negro y pon efectos de cámara sin repetir.">🕵️ Guion Misterio + Textos</button>
+            <button type="button" class="btn-ai-chip" data-prompt="Crea un cuento infantil alegre y educativo acorde a cada escena con voz Dalia, pon títulos cortos coloridos y efectos dinámicos en las imágenes.">👶 Cuento Infantil + Voz</button>
+            <button type="button" class="btn-ai-chip" data-prompt="Configúralo en formato 16:9 llenar pantalla sin bordes, desactiva voz y texto, transición disolver de 0.8s y asigna efectos de cámara variados sin repetir.">🖥️ Musical 16:9 Dinámico</button>
+            <button type="button" class="btn-ai-chip" data-prompt="Toma la canción disponible del proyecto y repártela por tramos consecutivos de 10 segundos en cada escena (0 a 10s en escena 1, 10 a 20s en escena 2, etc.) quitando la canción general.">✂️ Repartir Canción por Escenas</button>
+          </div>
+        </div>
+
+        <!-- Caja de instrucciones -->
+        <div class="form-group" style="margin: 0;">
+          <label for="textareaPromptIA">💬 ¿Qué quieres que edite la IA en este proyecto?</label>
+          <textarea
+            id="textareaPromptIA"
+            class="form-control"
+            rows="3"
+            placeholder="Ej: Pon formato 16:9 sin bordes, escribe narraciones misteriosas viendo cada imagen, activa textos grandes arriba en amarillo y pon efectos sin repetir..."
+            style="resize: vertical; min-height: 76px;"
+          ></textarea>
+        </div>
+
+        <label id="filaVisionIA" style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: #cbd5e1; cursor: pointer;">
+          <input type="checkbox" id="checkAnalizarVisualIA" checked style="width: 15px; height: 15px;" />
+          <span>👁️ <b>Ver el contenido de mis escenas</b> (envía miniaturas ligeras a Gemini/OpenAI para redactar guiones y elegir efectos acordes a cada imagen/video)</span>
+        </label>
+
+        <!-- Resultado / Resumen de la IA -->
+        <div id="cajaRespuestaIA" class="ai-response-box" style="display: none;"></div>
+
+        <div class="modal-footer" style="flex-wrap: wrap;">
+          <button type="button" class="btn btn-secondary" id="btnCerrarDirectorIA">Cerrar</button>
+          <button type="button" class="btn btn-primary" id="btnEjecutarIA" style="background: linear-gradient(135deg, #6366f1, #8b5cf6);">
+            ✨ Aplicar al Editor
+          </button>
+          <button type="button" class="btn btn-success" id="btnEjecutarIAYRenderizar" title="Aplica las instrucciones de la IA e inicia inmediatamente el renderizado del video final">
+            🚀 Aplicar y Renderizar
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- Inputs ocultos para carga de archivos de video, imagen, audio y marca de agua -->
     <input
       type="file"
@@ -1060,6 +1170,6 @@
     <!-- Contenedor de notificaciones flotantes (Toast) -->
     <div class="toast-container" id="toastContainer"></div>
 
-    <script src="app.js?v=6.1"></script>
+    <script src="app.js?v=6.2"></script>
   </body>
 </html>

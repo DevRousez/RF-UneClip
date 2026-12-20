@@ -23,8 +23,9 @@ from pathlib import Path
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from typing import Dict, Any, List, Optional
 
-# Importar funciones del motor central de video
+# Importar funciones del motor central de video y Director IA
 import video_editor
+import ia_director
 
 # Detección automática inmediata de FFmpeg portable
 video_editor.auto_detectar_ffmpeg()
@@ -71,7 +72,12 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
 
         # 1b. API: Versión del servidor
         if path == "/api/version":
-            self.responder_json({"version": "6.1", "musica_continua": True, "musica_por_escena": True, "recorte_inicio_fin": True, "efectos_aleatorios_imagenes": True, "marca_agua_canal": True, "encuadre": True, "recorte_musica": True, "control_velocidad": True})
+            self.responder_json({"version": "6.2", "musica_continua": True, "musica_por_escena": True, "recorte_inicio_fin": True, "efectos_aleatorios_imagenes": True, "director_ia": True, "marca_agua_canal": True, "encuadre": True, "recorte_musica": True, "control_velocidad": True})
+            return
+
+        # 1b-2. API: Obtener configuración pública del Director IA (sin exponer API Keys)
+        if path == "/api/ia/config":
+            self.responder_json(ia_director.obtener_config_ia_publica())
             return
 
         # 1c. API: Obtener configuración de marca de agua del canal
@@ -363,6 +369,51 @@ class VideoEditorHandler(SimpleHTTPRequestHandler):
                 wm_pub = {k: v for k, v in wm.items() if k != "ruta"}
                 wm_pub["url"] = None
                 self.responder_json({"ok": True, "marca_agua": wm_pub})
+            except Exception as e:
+                self.responder_json({"ok": False, "error": str(e)})
+            return
+
+        # 3h. API: Guardar configuración del Director IA (proveedor, modelo, API Key)
+        if path == "/api/ia/config":
+            cuerpo = json.loads(self.rfile.read(longitud).decode("utf-8"))
+            try:
+                cfg_ia = ia_director.guardar_config_ia(
+                    proveedor=cuerpo.get("proveedor", "gemini"),
+                    modelo=cuerpo.get("modelo"),
+                    api_key=cuerpo.get("api_key"),
+                    eliminar_key=bool(cuerpo.get("eliminar_key", False)),
+                )
+                self.responder_json({"ok": True, "config": cfg_ia})
+            except Exception as e:
+                self.responder_json({"ok": False, "error": str(e)})
+            return
+
+        # 3i. API: Ejecutar edición asistida por Director IA (lenguaje natural + visión opcional)
+        if path == "/api/ia/editar":
+            cuerpo = json.loads(self.rfile.read(longitud).decode("utf-8"))
+            canal = (cuerpo.get("canal") or "").strip()
+            proyecto = (cuerpo.get("proyecto") or "").strip()
+            instruccion = (cuerpo.get("instruccion") or "").strip()
+            analizar_visual = bool(cuerpo.get("analizar_visual", True))
+            guion_actual = cuerpo.get("guion")
+            if not canal or not proyecto:
+                self.responder_json({"ok": False, "error": "Selecciona un canal y proyecto primero."})
+                return
+            try:
+                datos_proj = self.obtener_datos_proyecto(canal, proyecto)
+                if "error" in datos_proj:
+                    self.responder_json({"ok": False, "error": datos_proj["error"]})
+                    return
+                res_ia = ia_director.ejecutar_instruccion_ia(
+                    canal=canal,
+                    proyecto=proyecto,
+                    datos_proyecto=datos_proj,
+                    instruccion=instruccion,
+                    analizar_visual=analizar_visual,
+                    guion_actual_ui=guion_actual,
+                )
+                res_ia["proyecto_actualizado"] = self.obtener_datos_proyecto(canal, proyecto)
+                self.responder_json(res_ia)
             except Exception as e:
                 self.responder_json({"ok": False, "error": str(e)})
             return

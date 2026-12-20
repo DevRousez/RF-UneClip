@@ -962,6 +962,15 @@ function renderizarProyecto() {
     checkSinVoz.checked = Boolean(guion.sin_voz);
   }
 
+  if (selectVolumenVideo && guion.volumen_video !== undefined) {
+    const optVid = Array.from(selectVolumenVideo.options).find(o => Math.abs(parseFloat(o.value) - parseFloat(guion.volumen_video)) < 0.03);
+    if (optVid) selectVolumenVideo.value = optVid.value;
+  }
+  if (selectVolumenVoz && guion.volumen_voz !== undefined) {
+    const optVoz = Array.from(selectVolumenVoz.options).find(o => Math.abs(parseFloat(o.value) - parseFloat(guion.volumen_voz)) < 0.05);
+    if (optVoz) selectVolumenVoz.value = optVoz.value;
+  }
+
   // Restaurar volumen de música de fondo si viene en el guion
   if (selectVolumenMusica && guion.volumen_musica !== undefined) {
     const vStr = String(guion.volumen_musica);
@@ -2591,6 +2600,12 @@ async function guardarGuion(silencioso = false) {
   if (checkSinVoz) {
     datosProyecto.guion.sin_voz = checkSinVoz.checked;
   }
+  if (selectVolumenVideo) {
+    datosProyecto.guion.volumen_video = parseFloat(selectVolumenVideo.value);
+  }
+  if (selectVolumenVoz) {
+    datosProyecto.guion.volumen_voz = parseFloat(selectVolumenVoz.value);
+  }
   if (datosProyecto.musica_fondo !== undefined) {
     datosProyecto.guion.musica_fondo = datosProyecto.musica_fondo || "";
   }
@@ -3533,6 +3548,314 @@ function configurarEventos() {
   }
   if (btnAplicarYProbarVideo) {
     btnAplicarYProbarVideo.addEventListener("click", () => aplicarInicioMusica(true, false));
+  }
+
+  configurarEventosDirectorIA();
+}
+
+// =============================================================================
+// 6. DIRECTOR IA - EDICIÓN INTELIGENTE CON GEMINI / OPENAI / GROQ
+// =============================================================================
+
+let estadoConfigIA = null;
+
+function actualizarVistaConfigIA(forzarMostrarPanel = null) {
+  const modal = document.getElementById("modalDirectorIA");
+  if (!modal || !estadoConfigIA) return;
+
+  const selProv = document.getElementById("selectProveedorIA");
+  const selMod = document.getElementById("selectModeloIA");
+  const barraEstado = document.getElementById("iaEstadoBarra");
+  const txtEstado = document.getElementById("iaEstadoTexto");
+  const panelCfg = document.getElementById("panelConfigIA");
+  const btnBorrar = document.getElementById("btnBorrarKeyIA");
+  const linkKey = document.getElementById("linkObtenerApiKey");
+  const filaVision = document.getElementById("filaVisionIA");
+  const inputKey = document.getElementById("inputApiKeyIA");
+
+  const prov = selProv ? selProv.value : (estadoConfigIA.proveedor || "gemini");
+  const infoProv = (estadoConfigIA.proveedores && estadoConfigIA.proveedores[prov]) || { tiene_key: false, mascara: "", modelos: ["gemini-2.5-flash"] };
+
+  if (selMod) {
+    const modPrev = selMod.value || estadoConfigIA.modelo;
+    selMod.innerHTML = "";
+    (infoProv.modelos || []).forEach(m => {
+      const opt = document.createElement("option");
+      opt.value = m;
+      opt.textContent = m;
+      selMod.appendChild(opt);
+    });
+    if ((infoProv.modelos || []).includes(modPrev)) selMod.value = modPrev;
+    else if ((infoProv.modelos || []).includes(estadoConfigIA.modelo)) selMod.value = estadoConfigIA.modelo;
+  }
+
+  if (linkKey) {
+    if (prov === "openai") {
+      linkKey.href = "https://platform.openai.com/api-keys";
+      linkKey.textContent = "↗ Obtener API Key en OpenAI Platform";
+    } else if (prov === "groq") {
+      linkKey.href = "https://console.groq.com/keys";
+      linkKey.textContent = "↗ Obtener API Key gratis en Groq Console";
+    } else {
+      linkKey.href = "https://aistudio.google.com/apikey";
+      linkKey.textContent = "↗ Obtener API Key gratis en Google AI Studio";
+    }
+  }
+
+  if (filaVision) {
+    filaVision.style.display = prov === "groq" ? "none" : "flex";
+  }
+
+  const nombresProv = { gemini: "Google Gemini", openai: "OpenAI", groq: "Groq" };
+  if (barraEstado && txtEstado) {
+    barraEstado.classList.remove("status-ready", "status-missing");
+    if (infoProv.tiene_key) {
+      barraEstado.classList.add("status-ready");
+      txtEstado.textContent = `✓ ${nombresProv[prov] || prov} listo (${selMod ? selMod.value : ""}) • Key guardada: ${infoProv.mascara}`;
+    } else {
+      barraEstado.classList.add("status-missing");
+      txtEstado.textContent = `⚠️ Falta guardar tu API Key de ${nombresProv[prov] || prov} para empezar`;
+    }
+  }
+
+  if (btnBorrar) btnBorrar.style.display = infoProv.tiene_key ? "inline-flex" : "none";
+  if (inputKey) {
+    inputKey.placeholder = infoProv.tiene_key
+      ? `Clave actual: ${infoProv.mascara} (pega otra para reemplazar)`
+      : (prov === "gemini" ? "Pega tu API Key de AI Studio (AIzaSy...)" : "Pega tu API Key (sk-... / gsk_...)");
+  }
+
+  if (panelCfg) {
+    if (forzarMostrarPanel === true) panelCfg.style.display = "block";
+    else if (forzarMostrarPanel === false) panelCfg.style.display = "none";
+    else if (!infoProv.tiene_key) panelCfg.style.display = "block";
+  }
+}
+
+async function cargarConfiguracionIA(abrirPanelSiFaltaKey = true) {
+  try {
+    const res = await fetch("/api/ia/config");
+    if (!res.ok) return;
+    estadoConfigIA = await res.json();
+    const selProv = document.getElementById("selectProveedorIA");
+    if (selProv && estadoConfigIA.proveedor) selProv.value = estadoConfigIA.proveedor;
+    actualizarVistaConfigIA(abrirPanelSiFaltaKey ? (estadoConfigIA.tiene_key_activa ? false : true) : null);
+  } catch (e) {
+    console.warn("No se pudo consultar /api/ia/config:", e);
+  }
+}
+
+async function guardarConfiguracionIA(eliminarKey = false) {
+  const selProv = document.getElementById("selectProveedorIA");
+  const selMod = document.getElementById("selectModeloIA");
+  const inputKey = document.getElementById("inputApiKeyIA");
+  const btnGuardar = document.getElementById("btnGuardarKeyIA");
+
+  const prov = selProv ? selProv.value : "gemini";
+  const mod = selMod ? selMod.value : "";
+  const rawKey = inputKey ? inputKey.value.trim() : "";
+
+  if (!eliminarKey && !rawKey && !(estadoConfigIA?.proveedores?.[prov]?.tiene_key)) {
+    mostrarNotificacion("Pega tu API Key antes de guardar.", "info");
+    if (inputKey) inputKey.focus();
+    return;
+  }
+
+  if (btnGuardar) btnGuardar.disabled = true;
+  try {
+    const res = await fetch("/api/ia/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        proveedor: prov,
+        modelo: mod,
+        api_key: eliminarKey ? "" : rawKey,
+        eliminar_key: eliminarKey
+      })
+    });
+    const data = await res.json();
+    if (data.ok) {
+      estadoConfigIA = data.config;
+      if (inputKey) inputKey.value = "";
+      actualizarVistaConfigIA(eliminarKey ? true : false);
+      mostrarNotificacion(eliminarKey ? "🗑️ API Key eliminada." : "✓ Configuración de IA guardada en tu equipo.");
+    } else {
+      mostrarNotificacion("Error al guardar IA: " + data.error, "error");
+    }
+  } catch (e) {
+    mostrarNotificacion("Error de conexión al guardar configuración IA.", "error");
+  } finally {
+    if (btnGuardar) btnGuardar.disabled = false;
+  }
+}
+
+async function ejecutarEdicionConIA(renderizarAlTerminar = false) {
+  if (!canalActual || !proyectoActual || !datosProyecto) {
+    mostrarNotificacion("Selecciona o crea un proyecto primero.", "info");
+    return;
+  }
+  const textarea = document.getElementById("textareaPromptIA");
+  const checkVis = document.getElementById("checkAnalizarVisualIA");
+  const cajaResp = document.getElementById("cajaRespuestaIA");
+  const btnAplicar = document.getElementById("btnEjecutarIA");
+  const btnRender = document.getElementById("btnEjecutarIAYRenderizar");
+  const selProv = document.getElementById("selectProveedorIA");
+  const selMod = document.getElementById("selectModeloIA");
+  const inputKey = document.getElementById("inputApiKeyIA");
+
+  const instruccion = textarea ? textarea.value.trim() : "";
+  if (!instruccion) {
+    mostrarNotificacion("Escribe qué quieres que edite la IA.", "info");
+    if (textarea) textarea.focus();
+    return;
+  }
+
+  // Si el usuario pegó su API Key en el campo pero aún no presionó Guardar Key, guardarla automáticamente
+  if ((inputKey && inputKey.value.trim()) || (selProv && estadoConfigIA && (selProv.value !== estadoConfigIA.proveedor || (selMod && selMod.value !== estadoConfigIA.modelo)))) {
+    await guardarConfiguracionIA(false);
+  }
+
+  if (!estadoConfigIA || !estadoConfigIA.tiene_key_activa) {
+    actualizarVistaConfigIA(true);
+    mostrarNotificacion("Primero pega y guarda tu API Key arriba.", "info");
+    if (inputKey) inputKey.focus();
+    return;
+  }
+
+  // Sincronizar en memoria los controles actuales del usuario antes de enviar a la IA
+  await guardarGuion(true);
+
+  if (btnAplicar) {
+    btnAplicar.disabled = true;
+    btnAplicar.textContent = "⏳ Editando con IA...";
+  }
+  if (btnRender) btnRender.disabled = true;
+  if (cajaResp) {
+    cajaResp.style.display = "block";
+    cajaResp.classList.remove("is-error");
+    cajaResp.textContent = "🤖 Analizando tu proyecto y aplicando cambios...";
+  }
+
+  try {
+    const res = await fetch("/api/ia/editar", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        canal: canalActual,
+        proyecto: proyectoActual,
+        instruccion,
+        analizar_visual: checkVis ? Boolean(checkVis.checked) : true,
+        guion: datosProyecto.guion
+      })
+    });
+    const data = await res.json();
+    if (!data.ok) {
+      if (cajaResp) {
+        cajaResp.classList.add("is-error");
+        cajaResp.textContent = "❌ " + (data.error || "No se pudo completar la edición con IA.");
+      }
+      mostrarNotificacion(data.error || "Error en Director IA", "error");
+      return;
+    }
+
+    if (data.proyecto_actualizado) {
+      datosProyecto = data.proyecto_actualizado;
+      renderizarProyecto();
+    }
+
+    const notaVis = data.miniaturas_analizadas > 0 ? ` (👁️ ${data.miniaturas_analizadas} escenas analizadas visualmente)` : "";
+    if (cajaResp) {
+      cajaResp.classList.remove("is-error");
+      cajaResp.textContent = `✨ ${data.resumen}${notaVis}`;
+    }
+    mostrarNotificacion("🤖 Cambios de la IA aplicados al proyecto.");
+
+    if (renderizarAlTerminar || data.iniciar_render) {
+      const modal = document.getElementById("modalDirectorIA");
+      if (modal) modal.style.display = "none";
+      if (btnComenzarEdicion) btnComenzarEdicion.click();
+    }
+  } catch (err) {
+    if (cajaResp) {
+      cajaResp.classList.add("is-error");
+      cajaResp.textContent = "❌ Error de red comunicándose con el servidor local (verifica haber reiniciado iniciar_editor.bat).";
+    }
+    mostrarNotificacion("Error de conexión con Director IA", "error");
+  } finally {
+    if (btnAplicar) {
+      btnAplicar.disabled = false;
+      btnAplicar.textContent = "✨ Aplicar al Editor";
+    }
+    if (btnRender) btnRender.disabled = false;
+  }
+}
+
+function configurarEventosDirectorIA() {
+  const btnAbrir = document.getElementById("btnAbrirDirectorIA");
+  const modal = document.getElementById("modalDirectorIA");
+  const btnCerrar = document.getElementById("btnCerrarDirectorIA");
+  const btnToggleCfg = document.getElementById("btnToggleConfigIA");
+  const panelCfg = document.getElementById("panelConfigIA");
+  const selProv = document.getElementById("selectProveedorIA");
+  const selMod = document.getElementById("selectModeloIA");
+  const btnGuardarKey = document.getElementById("btnGuardarKeyIA");
+  const btnBorrarKey = document.getElementById("btnBorrarKeyIA");
+  const btnEjecutar = document.getElementById("btnEjecutarIA");
+  const btnEjecutarRender = document.getElementById("btnEjecutarIAYRenderizar");
+  const textarea = document.getElementById("textareaPromptIA");
+
+  if (btnAbrir && modal) {
+    btnAbrir.addEventListener("click", async () => {
+      modal.style.display = "flex";
+      await cargarConfiguracionIA(true);
+    });
+  }
+  if (btnCerrar && modal) {
+    btnCerrar.addEventListener("click", () => {
+      modal.style.display = "none";
+    });
+  }
+  if (modal) {
+    modal.addEventListener("click", (e) => {
+      if (e.target === modal) modal.style.display = "none";
+    });
+  }
+  if (btnToggleCfg && panelCfg) {
+    btnToggleCfg.addEventListener("click", () => {
+      panelCfg.style.display = panelCfg.style.display === "none" ? "block" : "none";
+    });
+  }
+  if (selProv) {
+    selProv.addEventListener("change", () => {
+      actualizarVistaConfigIA(null);
+    });
+  }
+  if (selMod) {
+    selMod.addEventListener("change", async () => {
+      if (estadoConfigIA && estadoConfigIA.tiene_key_activa) {
+        await guardarConfiguracionIA(false);
+      }
+    });
+  }
+  if (btnGuardarKey) {
+    btnGuardarKey.addEventListener("click", () => guardarConfiguracionIA(false));
+  }
+  if (btnBorrarKey) {
+    btnBorrarKey.addEventListener("click", () => guardarConfiguracionIA(true));
+  }
+  document.querySelectorAll(".btn-ai-chip[data-prompt]").forEach(chip => {
+    chip.addEventListener("click", () => {
+      if (textarea) {
+        textarea.value = chip.getAttribute("data-prompt") || "";
+        textarea.focus();
+      }
+    });
+  });
+  if (btnEjecutar) {
+    btnEjecutar.addEventListener("click", () => ejecutarEdicionConIA(false));
+  }
+  if (btnEjecutarRender) {
+    btnEjecutarRender.addEventListener("click", () => ejecutarEdicionConIA(true));
   }
 }
 
