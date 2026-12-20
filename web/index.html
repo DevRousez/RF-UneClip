@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>RF-UneClip ( AKDYA )</title>
-    <link rel="stylesheet" href="styles.css?v=6.4" />
+    <link rel="stylesheet" href="styles.css?v=6.5" />
   </head>
   <body>
     <!-- Encabezado Superior -->
@@ -306,13 +306,21 @@
                 </select>
               </div>
 
-              <div class="config-item music-config-item" title="Canción MP3 continua a lo largo de todas las escenas. Se recorta automáticamente a la duración exacta del video.">
-                <label>🎵 Música (Todo el video):</label>
+              <div class="config-item music-config-item" title="Elige una canción de la carpeta de música de este canal o importa un audio nuevo (se guardará en la carpeta del canal).">
+                <label for="selectMusicaCanal">🎵 Música:</label>
                 <div class="music-picker-group">
-                  <button type="button" id="btnAdjuntarMusica" class="btn btn-secondary btn-music-picker">
-                    🎵 <span id="textoMusicaFondo">Adjuntar MP3</span>
+                  <select
+                    id="selectMusicaCanal"
+                    class="form-control"
+                    style="width: auto; max-width: 195px; padding: 4px 8px; font-weight: 600;"
+                    title="Canciones guardadas en la carpeta de música de este canal"
+                  >
+                    <option value="">-- Sin canción --</option>
+                  </select>
+                  <button type="button" id="btnAdjuntarMusica" class="btn btn-secondary btn-music-picker" title="Importar un nuevo audio MP3/WAV y guardarlo en la carpeta de música del canal">
+                    📥 <span id="textoMusicaFondo">Importar</span>
                   </button>
-                  <button type="button" id="btnQuitarMusica" class="btn btn-secondary btn-music-remove" style="display: none;" title="Quitar canción de fondo">✖</button>
+                  <button type="button" id="btnQuitarMusica" class="btn btn-secondary btn-music-remove" style="display: none;" title="Quitar canción de fondo de este video">✖</button>
                 </div>
                 <select
                   id="selectVolumenMusica"
@@ -889,11 +897,11 @@
         <!-- Barra de origen de canción (solo visible cuando se edita una escena individual) -->
         <div id="barraOrigenMusicaEscena" class="scene-music-source-bar" style="display: none;">
           <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-            <button type="button" class="btn btn-primary" id="btnSubirMusicaEscenaModal" style="font-size: 12px; padding: 6px 10px;">
-              📁 Subir MP3
+            <button type="button" class="btn btn-primary" id="btnSubirMusicaEscenaModal" style="font-size: 12px; padding: 6px 10px;" title="Importar nuevo audio y guardarlo en la carpeta de música del canal">
+              📥 Importar MP3
             </button>
             <select id="selectCancionExistenteEscena" class="form-control" style="flex: 1; min-width: 170px; font-size: 12px; padding: 5px 8px;">
-              <option value="">-- O elegir canción ya cargada --</option>
+              <option value="">-- Elegir de la carpeta del canal --</option>
             </select>
             <button type="button" class="btn btn-secondary" id="btnQuitarMusicaEscenaModal" style="font-size: 12px; padding: 6px 9px; display: none;" title="Quitar canción de esta escena">
               🗑️
@@ -1171,6 +1179,6 @@
     <!-- Contenedor de notificaciones flotantes (Toast) -->
     <div class="toast-container" id="toastContainer"></div>
 
-    <script src="app.js?v=6.4"></script>
+    <script src="app.js?v=6.5"></script>
   </body>
 </html>

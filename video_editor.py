@@ -144,6 +144,66 @@ def vincular_ruta_canal(nombre_canal: str, ruta_carpeta: str) -> Path:
     return p
 
 
+EXTENSIONES_AUDIO_MUSICA = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}
+
+
+def obtener_carpeta_musica_canal(canal_o_ruta: Any, crear: bool = False) -> Path:
+    """
+    Localiza (o crea si crear=True) la carpeta compartida de música de un canal:
+    - Detecta automáticamente carpetas existentes como 'Canciones del canal',
+      'musica de fondo', 'música de fondo', 'musica', 'canciones', etc.
+    - Si aún no existe ninguna en ese canal, usa '<carpeta_canal>/musica de fondo'.
+    """
+    if isinstance(canal_o_ruta, Path):
+        carpeta_canal = canal_o_ruta.resolve()
+    else:
+        carpeta_canal = obtener_ruta_canal(str(canal_o_ruta or "").strip())
+
+    pat_proyecto = re.compile(r"^[vV]\d+(?:[\s_-]|$)")
+    palabras_clave = ("cancion", "musica", "música", "bgm", "soundtrack", "pistas")
+    mejor_carpeta: Optional[Path] = None
+    mejor_puntaje = -1
+
+    if carpeta_canal.is_dir():
+        try:
+            for d in sorted(carpeta_canal.iterdir(), key=lambda p: p.name.lower()):
+                if not d.is_dir() or d.name.startswith(".") or pat_proyecto.match(d.name):
+                    continue
+                nombre_low = d.name.lower()
+                es_nombre_musical = any(k in nombre_low for k in palabras_clave)
+                if not es_nombre_musical:
+                    continue
+                try:
+                    num_audios = sum(
+                        1 for f in d.iterdir()
+                        if f.is_file() and f.suffix.lower() in EXTENSIONES_AUDIO_MUSICA and f.stat().st_size > 0
+                    )
+                except Exception:
+                    num_audios = 0
+                puntaje = num_audios * 10 + (5 if ("fondo" in nombre_low or "canal" in nombre_low) else 1)
+                if puntaje > mejor_puntaje:
+                    mejor_puntaje = puntaje
+                    mejor_carpeta = d
+        except Exception:
+            pass
+
+    destino = mejor_carpeta if mejor_carpeta is not None else (carpeta_canal / "musica de fondo")
+    if crear:
+        destino.mkdir(parents=True, exist_ok=True)
+    return destino
+
+
+def es_carpeta_biblioteca_musica(carpeta: Path, carpeta_canal: Path) -> bool:
+    """Devuelve True si 'carpeta' es la biblioteca de música compartida del canal (no un proyecto de video)."""
+    try:
+        if carpeta.resolve() == obtener_carpeta_musica_canal(carpeta_canal, crear=False).resolve():
+            return True
+    except Exception:
+        pass
+    n = carpeta.name.lower().strip()
+    return n in ("musica de fondo", "música de fondo", "canciones del canal", "musica", "música", "canciones")
+
+
 def obtener_marca_agua_canal(nombre_canal: str) -> Dict[str, Any]:
     """
     Retorna la configuración de marca de agua (logo) predeterminada del canal.
@@ -843,21 +903,23 @@ def buscar_musica_proyecto(carpeta_trabajo: Path, nombre_especificado: Optional[
     """
     Busca la pista de música / canción continua global para todo el video.
     - Si nombre_especificado == "": el usuario desactivó/quitó la música explícitamente -> retorna None.
-    - Si nombre_especificado tiene valor: busca ese archivo en 'musica/', raíz o ruta directa.
-    - Si nombre_especificado is None: busca automáticamente el primer archivo de audio dentro de 'musica/'.
+    - Si nombre_especificado tiene valor: busca ese archivo en 'musica/' del proyecto,
+      en la carpeta de música del canal (ej. 'Canciones del canal' / 'musica de fondo') o en la raíz.
+    - Si nombre_especificado is None: busca automáticamente solo dentro de 'musica/' local del proyecto.
     """
     if nombre_especificado is not None and str(nombre_especificado).strip() == "":
         return None
 
-    extensiones_audio = {".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac"}
+    extensiones_audio = EXTENSIONES_AUDIO_MUSICA
     carpeta_musica = carpeta_trabajo / "musica"
+    carpeta_musica_canal = obtener_carpeta_musica_canal(carpeta_trabajo.parent, crear=False)
 
     if nombre_especificado:
         p_directa = Path(nombre_especificado)
         if p_directa.is_file() and p_directa.stat().st_size > 0:
             return p_directa
         nombre_base = p_directa.name
-        for base in [carpeta_musica, carpeta_trabajo]:
+        for base in [carpeta_musica, carpeta_musica_canal, carpeta_trabajo]:
             cand = base / nombre_base
             if cand.is_file() and cand.stat().st_size > 0:
                 return cand
@@ -884,8 +946,8 @@ def buscar_musica_proyecto(carpeta_trabajo: Path, nombre_especificado: Optional[
 def buscar_musica_escena(carpeta_trabajo: Path, nombre_musica: Optional[str]) -> Optional[Path]:
     """
     Busca una canción / pista musical asignada a una escena individual.
-    Revisa 'musica_escenas/', 'musica/' (para poder reutilizar la canción general en distintos tramos)
-    y la raíz del proyecto, sin mezclarse nunca con 'narracion/'.
+    Revisa 'musica_escenas/', 'musica/', la carpeta de música del canal y la raíz del proyecto,
+    sin mezclarse nunca con 'narracion/'.
     """
     if not nombre_musica or not str(nombre_musica).strip():
         return None
@@ -893,9 +955,11 @@ def buscar_musica_escena(carpeta_trabajo: Path, nombre_musica: Optional[str]) ->
     if p_dir.is_file() and p_dir.stat().st_size > 0:
         return p_dir
     nombre_base = p_dir.name
+    carpeta_musica_canal = obtener_carpeta_musica_canal(carpeta_trabajo.parent, crear=False)
     for base in [
         carpeta_trabajo / "musica_escenas",
         carpeta_trabajo / "musica",
+        carpeta_musica_canal,
         carpeta_trabajo,
     ]:
         cand = base / nombre_base

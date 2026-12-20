@@ -47,6 +47,7 @@ const selectVolumenVideo = document.getElementById("selectVolumenVideo");
 const selectVolumenVoz = document.getElementById("selectVolumenVoz");
 const checkSinVoz = document.getElementById("checkSinVoz");
 const checkSinTexto = document.getElementById("checkSinTexto");
+const selectMusicaCanal = document.getElementById("selectMusicaCanal");
 const btnAdjuntarMusica = document.getElementById("btnAdjuntarMusica");
 const textoMusicaFondo = document.getElementById("textoMusicaFondo");
 const btnQuitarMusica = document.getElementById("btnQuitarMusica");
@@ -465,23 +466,49 @@ function reproducirMusicaDesde(musicaUrl, inicioSeg, volMus, muted, velMus = 1.0
 function actualizarUIMusica() {
   const musica = datosProyecto ? datosProyecto.musica_fondo : null;
   const durM = datosProyecto ? (datosProyecto.duracion_musica || 0) : 0;
+  const nombreCarpetaMus = datosProyecto?.carpeta_musica_canal || "musica de fondo";
+  const listaCanciones = datosProyecto?.canciones_disponibles || [];
   const inicioM = obtenerInicioMusica();
   const finM = obtenerFinMusica();
   const velM = obtenerVelocidadMusica();
   const hayFin = finM > inicioM + 0.05;
   const hayAjuste = inicioM > 0 || hayFin || Math.abs(velM - 1.0) > 0.001;
 
-  if (btnAdjuntarMusica && textoMusicaFondo) {
-    if (musica) {
-      const durTxt = durM > 0 ? ` (${formatearTiempo(durM)})` : "";
-      textoMusicaFondo.textContent = `${musica}${durTxt}`;
-      btnAdjuntarMusica.classList.add("has-music");
-      btnAdjuntarMusica.title = `Canción actual: ${musica}${durTxt}. Clic para cambiarla.`;
-    } else {
-      textoMusicaFondo.textContent = "Adjuntar MP3";
-      btnAdjuntarMusica.classList.remove("has-music");
-      btnAdjuntarMusica.title = "Adjuntar canción MP3 continua para todo el video";
+  if (selectMusicaCanal) {
+    const etqVacia = listaCanciones.length > 0
+      ? `-- Elegir música (${listaCanciones.length}) --`
+      : "-- Sin canción --";
+    selectMusicaCanal.innerHTML = `<option value="">${etqVacia}</option>`;
+    const agregadas = new Set();
+
+    listaCanciones.forEach(c => {
+      if (!c || !c.nombre || agregadas.has(c.nombre.toLowerCase())) return;
+      agregadas.add(c.nombre.toLowerCase());
+      const opt = document.createElement("option");
+      opt.value = c.nombre;
+      const dTxt = c.duracion > 0 ? ` (${formatearTiempo(c.duracion)})` : "";
+      opt.textContent = `🎵 ${c.nombre}${dTxt}`;
+      selectMusicaCanal.appendChild(opt);
+    });
+
+    if (musica && !agregadas.has(musica.toLowerCase())) {
+      const opt = document.createElement("option");
+      opt.value = musica;
+      const dTxt = durM > 0 ? ` (${formatearTiempo(durM)})` : "";
+      opt.textContent = `🎵 ${musica}${dTxt}`;
+      selectMusicaCanal.appendChild(opt);
     }
+
+    selectMusicaCanal.value = musica || "";
+    selectMusicaCanal.title = musica
+      ? `Canción seleccionada: ${musica} (Carpeta del canal: '${nombreCarpetaMus}')`
+      : `Elegir una canción de la carpeta '${nombreCarpetaMus}' de este canal`;
+  }
+
+  if (btnAdjuntarMusica && textoMusicaFondo) {
+    textoMusicaFondo.textContent = "Importar";
+    btnAdjuntarMusica.classList.remove("has-music");
+    btnAdjuntarMusica.title = `Importar un nuevo audio desde tu PC y guardarlo en '${nombreCarpetaMus}' (${canalActual || "canal actual"})`;
   }
   if (btnQuitarMusica) {
     btnQuitarMusica.style.display = musica ? "inline-flex" : "none";
@@ -557,7 +584,8 @@ function reproducirMusicaEscenaActual(escena) {
 
 function poblarSelectCancionesProyecto(seleccionada = "") {
   if (!selectCancionExistenteEscena) return;
-  selectCancionExistenteEscena.innerHTML = `<option value="">-- O elegir canción ya cargada --</option>`;
+  const nombreCarp = datosProyecto?.carpeta_musica_canal || "carpeta del canal";
+  selectCancionExistenteEscena.innerHTML = `<option value="">-- Elegir de '${nombreCarp}' --</option>`;
   const lista = datosProyecto?.canciones_disponibles || [];
   const nombresAgregados = new Set();
 
@@ -2400,12 +2428,25 @@ if (btnAdjuntarMusica && inputArchivoMusica) {
       }
       const data = await res.json();
       if (data.ok) {
+        const durNueva = data.duracion || 0;
         if (datosProyecto) {
           datosProyecto.musica_fondo = data.nombre;
-          datosProyecto.duracion_musica = data.duracion || 0;
+          datosProyecto.duracion_musica = durNueva;
+          if (!datosProyecto.duraciones_musica_escenas) datosProyecto.duraciones_musica_escenas = {};
+          datosProyecto.duraciones_musica_escenas[data.nombre] = durNueva;
+          if (!datosProyecto.canciones_disponibles) datosProyecto.canciones_disponibles = [];
+          if (!datosProyecto.canciones_disponibles.some(c => c.nombre.toLowerCase() === data.nombre.toLowerCase())) {
+            datosProyecto.canciones_disponibles.push({
+              nombre: data.nombre,
+              carpeta: data.carpeta_destino || datosProyecto.carpeta_musica_canal || "musica de fondo",
+              origen: "canal",
+              duracion: durNueva
+            });
+          }
           if (datosProyecto.guion) {
             datosProyecto.guion.musica_fondo = data.nombre;
             datosProyecto.guion.inicio_musica = 0;
+            datosProyecto.guion.fin_musica = 0;
             datosProyecto.guion.velocidad_musica = 1.0;
           }
         }
@@ -2417,7 +2458,8 @@ if (btnAdjuntarMusica && inputArchivoMusica) {
         actualizarUIMusica();
         actualizarLineaTiempo();
         await guardarGuion(true);
-        mostrarNotificacion(`🎵 Canción '${data.nombre}' añadida a todo el video (se recortará automáticamente).`);
+        const destCarp = data.carpeta_destino || datosProyecto?.carpeta_musica_canal || "carpeta del canal";
+        mostrarNotificacion(`📥 '${data.nombre}' guardada en '${destCarp}' (${canalActual}) y aplicada al video.`);
       } else {
         if (textoMusicaFondo) textoMusicaFondo.textContent = textoPrevio;
         mostrarNotificacion("Error al subir música: " + data.error, "error");
@@ -2430,6 +2472,39 @@ if (btnAdjuntarMusica && inputArchivoMusica) {
       if (btnAdjuntarMusica) btnAdjuntarMusica.style.pointerEvents = "auto";
       inputArchivoMusica.value = "";
     }
+  });
+}
+
+if (selectMusicaCanal) {
+  selectMusicaCanal.addEventListener("change", async () => {
+    if (!datosProyecto || !datosProyecto.guion) return;
+    const elegida = selectMusicaCanal.value;
+    if (!elegida) {
+      if (btnQuitarMusica) btnQuitarMusica.click();
+      return;
+    }
+    const durConocida = (datosProyecto.duraciones_musica_escenas && datosProyecto.duraciones_musica_escenas[elegida]) || 0;
+    datosProyecto.musica_fondo = elegida;
+    datosProyecto.duracion_musica = durConocida;
+    datosProyecto.guion.musica_fondo = elegida;
+    datosProyecto.guion.inicio_musica = 0;
+    datosProyecto.guion.fin_musica = 0;
+    datosProyecto.guion.velocidad_musica = 1.0;
+
+    const sinVozActiva = (checkSinVoz && checkSinVoz.checked) || (selectVolumenVoz && selectVolumenVoz.value === "0");
+    if (sinVozActiva && selectVolumenMusica && selectVolumenMusica.value === "0.35") {
+      selectVolumenMusica.value = "1.0";
+      datosProyecto.guion.volumen_musica = 1.0;
+    }
+    if (musicaPreview) {
+      musicaPreview.pause();
+      musicaPreview.removeAttribute("src");
+      musicaPreview.removeAttribute("data-src");
+    }
+    actualizarUIMusica();
+    actualizarLineaTiempo();
+    await guardarGuion(true);
+    mostrarNotificacion(`🎵 Música seleccionada: '${elegida}'.`);
   });
 }
 
@@ -2559,7 +2634,8 @@ if (inputArchivoMusicaEscena) {
         if (btnQuitarMusicaEscenaModal) btnQuitarMusicaEscenaModal.style.display = "inline-flex";
         cargarAudioEnModalRecorte(data.nombre, 0, 1.0, durNueva);
         renderizarProyecto();
-        mostrarNotificacion(`🎵 '${data.nombre}' cargada en la Escena #${idx + 1}. Ahora puedes recortar su inicio.`);
+        const destCarpE = data.carpeta_destino || datosProyecto?.carpeta_musica_canal || "carpeta del canal";
+        mostrarNotificacion(`📥 '${data.nombre}' guardada en '${destCarpE}' y asignada a la Escena #${idx + 1}.`);
       } else {
         mostrarNotificacion("Error al subir música: " + data.error, "error");
       }
