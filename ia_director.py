@@ -253,6 +253,61 @@ def _extraer_miniatura_base64(ruta_media: Path) -> Optional[str]:
             pass
 
 
+def _analizar_pista_audio_ffmpeg(ruta_archivo: Path, segundos_muestra: float = 25.0) -> Dict[str, Any]:
+    """
+    Analiza localmente con FFmpeg el nivel de volumen real (dB) y detecta si hay
+    silencio al inicio de una canción o video (ej. intro muda de 6-7s), sin gastar tokens.
+    """
+    resultado = {
+        "archivo": ruta_archivo.name,
+        "tiene_pista_audio": False,
+        "es_silencioso": True,
+        "volumen_medio_db": None,
+        "volumen_max_db": None,
+        "segundo_inicio_sonido": 0.0,
+    }
+    if not ruta_archivo or not ruta_archivo.is_file() or not shutil.which("ffmpeg"):
+        return resultado
+
+    try:
+        info = video_editor.obtener_info_media(ruta_archivo)
+        if not info.get("tiene_audio"):
+            return resultado
+        resultado["tiene_pista_audio"] = True
+    except Exception:
+        pass
+
+    try:
+        cmd = [
+            "ffmpeg", "-v", "info",
+            "-t", f"{segundos_muestra:.1f}",
+            "-i", str(ruta_archivo),
+            "-af", "silencedetect=noise=-38dB:d=0.35,volumedetect",
+            "-f", "null", "-",
+        ]
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=8)
+        salida = res.stderr or ""
+
+        m_mean = re.search(r"mean_volume:\s*([-\d.]+)\s*dB", salida)
+        m_max = re.search(r"max_volume:\s*([-\d.]+)\s*dB", salida)
+        if m_mean:
+            vm = round(float(m_mean.group(1)), 1)
+            resultado["volumen_medio_db"] = vm
+            resultado["es_silencioso"] = vm < -46.0
+        if m_max:
+            resultado["volumen_max_db"] = round(float(m_max.group(1)), 1)
+
+        # Detectar si empieza en silencio (silence_start <= 0.35s) y en qué segundo arranca el sonido real
+        starts = [float(x) for x in re.findall(r"silence_start:\s*([-\d.]+)", salida)]
+        ends = [float(x) for x in re.findall(r"silence_end:\s*([-\d.]+)", salida)]
+        if starts and ends and starts[0] <= 0.35 and ends[0] > 0.4:
+            resultado["segundo_inicio_sonido"] = round(ends[0], 1)
+    except Exception:
+        pass
+
+    return resultado
+
+
 def _construir_system_prompt() -> str:
     efectos_lista = ", ".join(video_editor.EFECTOS_CAMARA_VALIDOS) + ", none"
     return f"""Eres el Director IA integrado en el editor de video RF-UneClip.
@@ -317,7 +372,10 @@ GUÍA DE COMPORTAMIENTO INTELIGENTE:
 3. Si el usuario pide generar narración / guion hablado con voz IA, pon "ajustes_globales": {{"sin_voz": false}} y en cada escena modificada pon "usar_tts": true con un "texto_voz" natural, atractivo y acorde a la duración de la escena (~2.5 palabras por segundo).
 4. Si el usuario pide efectos variados/aleatorios para imágenes, puedes activar "efectos_aleatorios_imagenes": true (el sistema asignará efectos sin repetir y dejará la última escena en "zoom_in"), o elegirlos tú escena por escena asegurando que la última escena de imagen tenga "zoom_in".
 5. Si el usuario pide repartir o cortar una canción por escenas (ej. de 0 a 14s en escena 1, 14 a 28s en escena 2...), usa un nombre real de "canciones_disponibles", asigna "musica", "inicio_musica" y "fin_musica" en cada escena, y pon "musica_fondo": "" en "ajustes_globales" para que no suene duplicada la canción general.
-6. Pon "iniciar_render": true SOLO si el usuario pide explícitamente en su mensaje que ya lo renderices / exportes / proceses el video final."""
+6. Pon "iniciar_render": true SOLO si el usuario pide explícitamente en su mensaje que ya lo renderices / exportes / proceses el video final.
+7. DIAGNÓSTICO Y REPARACIÓN DE AUDIO: NUNCA rechaces peticiones sobre revisar, escuchar o arreglar el audio ni digas jamás que eres un modelo gratuito/limitado o que no puedes escuchar audio. En el JSON recibes "diagnostico_audio_ffmpeg" con mediciones reales hechas por FFmpeg en decibeles (volumen_medio_db, es_silencioso, tiene_pista_audio, segundo_inicio_sonido) además de los volúmenes actuales. Si el usuario pide checar por qué no se escucha o sincronizar el audio:
+   - Revisa si "sin_voz" está en true sin música activa, si "volumen_video" / "volumen_voz" / "volumen_musica" están en 0 o muy bajos, si los videos MP4 no traen pista de audio o son mudos (es_silencioso=true), o si hay una canción en "canciones_disponibles" sin asignar o con silencio inicial ("segundo_inicio_sonido" > 0.5, en cuyo caso ajusta "inicio_musica" a ese segundo).
+   - Corrige automáticamente los volúmenes/parámetros necesarios para que el video sí se escuche fuerte y claro, y explica el diagnóstico en "resumen"."""
 
 
 def _extraer_json_respuesta(texto: str) -> Dict[str, Any]:
@@ -699,6 +757,14 @@ def ejecutar_instruccion_ia(
         dur_v = esc.get("duracion", 5.0) if es_img else dur_videos.get(nombre_v, 10.0)
         aud_propio = audios_exist.get(idx - 1) or audios_exist.get(str(idx - 1))
         dur_a = dur_audios.get(idx - 1) or dur_audios.get(str(idx - 1)) or 0.0
+        ruta_m = video_editor.buscar_video_existente_escena(carpeta_proyecto, idx, nombre_v)
+
+        tiene_audio_mp4 = False
+        if (not es_img) and ruta_m and shutil.which("ffprobe"):
+            try:
+                tiene_audio_mp4 = bool(video_editor.obtener_info_media(ruta_m).get("tiene_audio", False))
+            except Exception:
+                tiene_audio_mp4 = False
 
         resumen_escenas.append({
             "numero": idx,
@@ -706,6 +772,7 @@ def ejecutar_instruccion_ia(
             "tipo": "imagen" if es_img else "video",
             "activa": esc.get("activa", True) is not False,
             "duracion_seg": round(float(dur_v or 5.0), 2),
+            "tiene_pista_audio_en_video": tiene_audio_mp4,
             "efecto": esc.get("efecto", "zoom_in" if es_img else "none"),
             "texto_pantalla": esc.get("texto_pantalla", ""),
             "texto_voz": esc.get("texto_voz", ""),
@@ -722,11 +789,23 @@ def ejecutar_instruccion_ia(
 
         # Adjuntar hasta 12 miniaturas ligeras para que el modelo vea el contenido visual
         if analizar_visual and soporta_vision and len(miniaturas) < 12 and esc.get("activa", True) is not False:
-            ruta_m = video_editor.buscar_video_existente_escena(carpeta_proyecto, idx, nombre_v)
             if ruta_m:
                 b64 = _extraer_miniatura_base64(ruta_m)
                 if b64:
                     miniaturas.append((idx, b64))
+
+    # Diagnóstico real de audio con FFmpeg (canciones disponibles y muestra de video/narración)
+    diagnostico_audio: Dict[str, Any] = {"canciones": [], "muestra_video_escena_1": None}
+    for c_disp in (datos_proyecto.get("canciones_disponibles") or [])[:5]:
+        nom_c = c_disp.get("nombre")
+        ruta_c = video_editor.buscar_musica_escena(carpeta_proyecto, nom_c)
+        if ruta_c:
+            diagnostico_audio["canciones"].append(_analizar_pista_audio_ffmpeg(ruta_c))
+
+    if escenas:
+        r_v1 = video_editor.buscar_video_existente_escena(carpeta_proyecto, 1, escenas[0].get("video", ""))
+        if r_v1 and not video_editor.es_imagen(r_v1):
+            diagnostico_audio["muestra_video_escena_1"] = _analizar_pista_audio_ffmpeg(r_v1, segundos_muestra=10.0)
 
     contexto_proyecto = {
         "canal": canal,
@@ -740,6 +819,8 @@ def ejecutar_instruccion_ia(
             "voz": guion.get("voz", video_editor.VOZ_DEFECTO),
             "sin_texto": guion.get("sin_texto", True),
             "sin_voz": guion.get("sin_voz", False),
+            "volumen_video": guion.get("volumen_video", 0.25),
+            "volumen_voz": guion.get("volumen_voz", 1.5),
             "musica_fondo": datos_proyecto.get("musica_fondo") or guion.get("musica_fondo", ""),
             "duracion_musica_fondo_seg": round(float(datos_proyecto.get("duracion_musica", 0.0)), 2),
             "volumen_musica": guion.get("volumen_musica", 0.35),
@@ -747,6 +828,7 @@ def ejecutar_instruccion_ia(
             "fin_musica": guion.get("fin_musica", 0.0),
             "velocidad_musica": guion.get("velocidad_musica", 1.0),
         },
+        "diagnostico_audio_ffmpeg": diagnostico_audio,
         "estilo_texto_actual": guion.get("estilo_texto", {}),
         "canciones_disponibles": datos_proyecto.get("canciones_disponibles", []),
         "escenas": resumen_escenas,
